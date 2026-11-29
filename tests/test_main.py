@@ -92,6 +92,32 @@ class AccountConfigTests(unittest.TestCase):
         self.assertEqual([account.name for account in accounts], ["EXTRA账号1"])
         self.assertEqual([account.value for account in accounts], ["cookie-c"])
 
+    @patch.dict(
+        os.environ,
+        {"COOKIES_JSON_EXTRA": "ltoken_v2=raw-cookie; ltuid_v2=123"},
+        clear=True,
+    )
+    def test_accepts_raw_cookie_in_additional_secret(self) -> None:
+        accounts = get_account_secrets("mihoyo", "COOKIE_MIHOYO")
+        self.assertEqual([account.name for account in accounts], ["EXTRA账号1"])
+        self.assertEqual(
+            [account.value for account in accounts],
+            ["ltoken_v2=raw-cookie; ltuid_v2=123"],
+        )
+
+    @patch.dict(
+        os.environ,
+        {"COOKIES_JSON": "ltoken_v2=raw-cookie; ltuid_v2=123"},
+        clear=True,
+    )
+    def test_accepts_raw_cookie_in_legacy_json_secret(self) -> None:
+        accounts = get_account_secrets("mihoyo", "COOKIE_MIHOYO")
+        self.assertEqual([account.name for account in accounts], ["JSON账号1"])
+        self.assertEqual(
+            [account.value for account in accounts],
+            ["ltoken_v2=raw-cookie; ltuid_v2=123"],
+        )
+
 
 class ReportTests(unittest.TestCase):
     def test_report_counts_and_escapes_remote_text(self) -> None:

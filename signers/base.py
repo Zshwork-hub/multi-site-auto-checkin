@@ -89,7 +89,18 @@ def get_account_secrets(site: str, env_name: str) -> list[AccountSecret]:
         if name.startswith("COOKIES_JSON_")
     )
     for cookie_json_name in cookie_json_names:
-        cookies_json = _parse_json_env(cookie_json_name)
+        try:
+            cookies_json = _parse_json_env(cookie_json_name)
+        except ValueError:
+            raw_cookie = os.getenv(cookie_json_name, "").strip()
+            if "=" not in raw_cookie:
+                raise
+            if cookie_json_name == "COOKIES_JSON":
+                label = "JSON账号"
+            else:
+                label = f"{cookie_json_name.removeprefix('COOKIES_JSON_')}账号"
+            accounts.append(AccountSecret(f"{label}1", raw_cookie))
+            continue
         if cookies_json is None:
             continue
         if not isinstance(cookies_json, dict):

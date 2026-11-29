@@ -70,7 +70,7 @@ Cookie 可在登录目标网站后通过浏览器开发者工具的 Network 请�
 
 ## 多账号配置
 
-三种方式可以并存，框架会按 Cookie 值自动去重。GitHub Secret 的值必须是单行合法 JSON，不要添加 Markdown 代码块。
+三种方式可以并存，框架会按 Cookie 值自动去重。`COOKIES_JSON` 和 `COOKIES_JSON_*` 可以直接填写完整 Cookie，也兼容原来的 JSON 格式。Cookie 请保持单行，不要添加 Markdown 代码块。
 
 ### 方式 A：单账号
 
@@ -94,11 +94,13 @@ COOKIE_MIHOYO=你的完整 Cookie
 {"COOKIE_MIHOYO":["账号一Cookie","账号二Cookie"]}
 ```
 
-也可以为单独账号创建额外 Secret，例如 `COOKIES_JSON_EXTRA`，值使用相同格式：
+也可以为单独账号创建额外 Secret，例如 `COOKIES_JSON_EXTRA`，直接填写完整 Cookie：
 
-```json
-{"mihoyo":["该账号Cookie"]}
+```text
+_MHYUUID=...; ltoken_v2=...; ltuid_v2=...; ...
 ```
+
+原来的 JSON 格式仍然支持：`{"mihoyo":["该账号Cookie"]}`。
 
 新增这类 Secret 后，需要在 `.github/workflows/checkin.yml` 的任务环境中增加同名映射，工作流才能将 Secret 传给程序。
 
