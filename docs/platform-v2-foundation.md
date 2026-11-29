@@ -1,0 +1,34 @@
+# 平台核心第一阶段
+
+本阶段在 `platform-v2-foundation` 分支开发，现有 `main` 分支和 GitHub Actions 继续使用原签到入口。
+
+## 已实现
+
+- `backend/core/plugin.py` 定义统一签到模块接口
+- `backend/core/models.py` 定义模块、任务、账号、运行记录和任务明细模型
+- `backend/core/registry.py` 提供模块注册中心
+- `backend/core/storage.py` 使用 SQLite 保存账号元数据和运行记录，并用 Fernet 加密凭据
+- `backend/modules/mihoyo/adapter.py` 将现有米游社角色发现和签到逻辑接入统一模块接口
+- `backend/manage_credentials.py` 提供本地手动 Cookie 保存命令
+
+## 生成主密钥
+
+主密钥只保存到部署环境变量，不写入仓库和数据库。
+
+```powershell
+$env:PLATFORM_MASTER_KEY = (python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())")
+```
+
+同一数据库后续读取凭据时必须使用同一主密钥。当前命令只负责保存凭据，账号发现和 Web 管理将在后续阶段接入。
+
+## 保存手动 Cookie
+
+```powershell
+python -m backend.manage_credentials --module mihoyo --name "米游社账号一" --database data/platform.db
+```
+
+命令会隐藏输入内容。Cookie 加密后写入 SQLite，账号列表和运行记录不会包含 Cookie 原文。
+
+## 后续阶段
+
+下一步接入统一执行器和手动运行接口，再实现调度器。新平台稳定前不修改旧工作流，也不删除旧 Secrets。

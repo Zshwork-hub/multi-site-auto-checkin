@@ -1,0 +1,216 @@
+"""SQLite 运行记录和加密凭据存储。"""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+import uuid
+from contextlib import contextmanager
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+from cryptography.fernet import Fernet
+
+from .models import AccountProfile, RunRecord, TaskItemResult
+
+
+def _iso(value: datetime | None) -> str | None:
+    return value.isoformat() if value else None
+
+
+class SQLitePlatformStore:
+    """保存账号元数据、凭据密文和任务运行记录。
+
+    ``master_key`` 应来自部署环境变量或密钥管理服务，不写入数据库。
+    """
+
+    def __init__(self, database_path: str | Path, master_key: bytes):
+        self.database_path = Path(database_path)
+        self.database_path.parent.mkdir(parents=True, exist_ok=True)
+        self._cipher = Fernet(master_key)
+        self._initialize()
+
+    def _connect(self) -> sqlite3.Connection:
+        connection = sqlite3.connect(self.database_path)
+        connection.row_factory = sqlite3.Row
+        connection.execute("PRAGMA foreign_keys = ON")
+        return connection
+
+    @contextmanager
+    def _connection(self):
+        connection = self._connect()
+        try:
+            yield connection
+        except Exception:
+            connection.rollback()
+            raise
+        else:
+            connection.commit()
+        finally:
+            connection.close()
+
+    def _initialize(self) -> None:
+        with self._connection() as connection:
+            connection.executescript(
+                """
+                CREATE TABLE IF NOT EXISTS credentials (
+                    id TEXT PRIMARY KEY,
+                    module_id TEXT NOT NULL,
+                    name TEXT NOT NULL,
+                    credential_type TEXT NOT NULL,
+                    encrypted_value BLOB NOT NULL,
+                    status TEXT NOT NULL DEFAULT 'active',
+                    created_at TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS accounts (
+                    id TEXT PRIMARY KEY,
+                    module_id TEXT NOT NULL,
+                    credential_id TEXT NOT NULL REFERENCES credentials(id) ON DELETE CASCADE,
+                    name TEXT NOT NULL,
+                    external_uid TEXT NOT NULL,
+                    metadata_json TEXT NOT NULL DEFAULT '{}',
+                    status TEXT NOT NULL DEFAULT 'active',
+                    created_at TEXT NOT NULL,
+                    UNIQUE(module_id, credential_id, external_uid)
+                );
+                CREATE TABLE IF NOT EXISTS runs (
+                    id TEXT PRIMARY KEY,
+                    task_id TEXT NOT NULL,
+                    account_id TEXT NOT NULL,
+                    status TEXT NOT NULL,
+                    started_at TEXT NOT NULL,
+                    finished_at TEXT,
+                    summary TEXT NOT NULL DEFAULT ''
+                );
+                CREATE TABLE IF NOT EXISTS run_items (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+                    game TEXT NOT NULL DEFAULT '',
+                    role_uid TEXT NOT NULL DEFAULT '',
+                    status TEXT NOT NULL,
+                    reward TEXT NOT NULL DEFAULT '',
+                    message TEXT NOT NULL
+                );
+                """
+            )
+
+    def save_manual_cookie(self, module_id: str, name: str, cookie: str) -> str:
+        if not cookie.strip():
+            raise ValueError("Cookie 不能为空")
+        credential_id = str(uuid.uuid4())
+        now = datetime.now(timezone.utc).isoformat()
+        encrypted = self._cipher.encrypt(cookie.strip().encode("utf-8"))
+        with self._connection() as connection:
+            connection.execute(
+                """
+                INSERT INTO credentials
+                    (id, module_id, name, credential_type, encrypted_value, created_at)
+                VALUES (?, ?, ?, 'manual_cookie', ?, ?)
+                """,
+                (credential_id, module_id, name.strip() or "手动账号", encrypted, now),
+            )
+        return credential_id
+
+    def get_credential(self, credential_id: str) -> dict[str, str]:
+        with self._connection() as connection:
+            row = connection.execute(
+                "SELECT module_id, encrypted_value FROM credentials WHERE id = ?",
+                (credential_id,),
+            ).fetchone()
+        if row is None:
+            raise KeyError(f"凭据不存在：{credential_id}")
+        cookie = self._cipher.decrypt(bytes(row["encrypted_value"])).decode("utf-8")
+        return {"module_id": row["module_id"], "cookie": cookie}
+
+    def upsert_accounts(self, credential_id: str, accounts: list[AccountProfile]) -> None:
+        now = datetime.now(timezone.utc).isoformat()
+        with self._connection() as connection:
+            for account in accounts:
+                connection.execute(
+                    """
+                    INSERT INTO accounts
+                        (id, module_id, credential_id, name, external_uid, metadata_json, created_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(module_id, credential_id, external_uid) DO UPDATE SET
+                        name = excluded.name,
+                        metadata_json = excluded.metadata_json,
+                        status = 'active'
+                    """,
+                    (
+                        account.account_id,
+                        account.module_id,
+                        credential_id,
+                        account.name,
+                        account.external_uid,
+                        json.dumps(dict(account.metadata), ensure_ascii=False),
+                        now,
+                    ),
+                )
+
+    def list_accounts(self, module_id: str | None = None) -> list[AccountProfile]:
+        query = "SELECT * FROM accounts WHERE status = 'active'"
+        params: tuple[Any, ...] = ()
+        if module_id:
+            query += " AND module_id = ?"
+            params = (module_id,)
+        query += " ORDER BY created_at, id"
+        with self._connection() as connection:
+            rows = connection.execute(query, params).fetchall()
+        return [
+            AccountProfile(
+                account_id=row["id"],
+                module_id=row["module_id"],
+                name=row["name"],
+                external_uid=row["external_uid"],
+                metadata=json.loads(row["metadata_json"]),
+            )
+            for row in rows
+        ]
+
+    def start_run(self, task_id: str, account_id: str) -> str:
+        run_id = str(uuid.uuid4())
+        with self._connection() as connection:
+            connection.execute(
+                "INSERT INTO runs (id, task_id, account_id, status, started_at) VALUES (?, ?, ?, 'running', ?)",
+                (run_id, task_id, account_id, datetime.now(timezone.utc).isoformat()),
+            )
+        return run_id
+
+    def finish_run(
+        self,
+        run_id: str,
+        status: str,
+        summary: str,
+        items: tuple[TaskItemResult, ...] = (),
+    ) -> None:
+        with self._connection() as connection:
+            connection.execute(
+                "UPDATE runs SET status = ?, summary = ?, finished_at = ? WHERE id = ?",
+                (status, summary, datetime.now(timezone.utc).isoformat(), run_id),
+            )
+            connection.executemany(
+                """
+                INSERT INTO run_items (run_id, game, role_uid, status, reward, message)
+                VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                [
+                    (run_id, item.game, item.role_uid, item.status, item.reward, item.message)
+                    for item in items
+                ],
+            )
+
+    def get_run(self, run_id: str) -> RunRecord:
+        with self._connection() as connection:
+            row = connection.execute("SELECT * FROM runs WHERE id = ?", (run_id,)).fetchone()
+        if row is None:
+            raise KeyError(f"运行记录不存在：{run_id}")
+        return RunRecord(
+            run_id=row["id"],
+            task_id=row["task_id"],
+            account_id=row["account_id"],
+            status=row["status"],
+            started_at=datetime.fromisoformat(row["started_at"]),
+            finished_at=datetime.fromisoformat(row["finished_at"]) if row["finished_at"] else None,
+            summary=row["summary"],
+        )
