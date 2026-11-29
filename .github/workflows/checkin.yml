@@ -28,6 +28,7 @@ jobs:
       AIVALUX_COOKIE: ${{ secrets.AIVALUX_COOKIE }}
       ACCOUNTS_JSON: ${{ secrets.ACCOUNTS_JSON }}
       COOKIES_JSON: ${{ secrets.COOKIES_JSON }}
+      COOKIES_JSON_EXTRA: ${{ secrets.COOKIES_JSON_EXTRA }}
       CHECKIN_MIN_DELAY: "2"
       CHECKIN_MAX_DELAY: "8"
       MIHOYO_MIN_DELAY: "1"

@@ -54,6 +54,7 @@ Fork 本仓库，或将这些文件提交到你自己的 GitHub 仓库。请勿�
 | `PUSHPLUS_TOKEN` | PushPlus Token | 是 |
 | `COOKIE_MIHOYO` | 单个米游社账号 Cookie；自动识别原神、星铁和绝区零 | 米游社签到必填；使用 JSON 配置时可不填 |
 | `COOKIES_JSON` | 按网站批量配置 Cookie | 可选 |
+| `COOKIES_JSON_*` | 额外的按账号配置 Cookie，例如 `COOKIES_JSON_EXTRA` | 可选 |
 | `ACCOUNTS_JSON` | 带账号名称的进阶配置 | 可选 |
 
 Cookie 可在登录目标网站后通过浏览器开发者工具的 Network 请求头获得。Cookie 通常会过期，出现登录失效或 `-100` 等错误时需要重新获取。不要在 Issue、日志、截图或聊天中公开 Cookie。
@@ -63,7 +64,7 @@ Cookie 可在登录目标网站后通过浏览器开发者工具的 Network 请�
 1. 打开仓库的 `Actions` 页面并启用工作流。
 2. 选择 `Daily multi-site check-in`。
 3. 点击 `Run workflow` 手动运行一次，确认 Cookie 和推送配置正确。
-4. 此后工作流由 `30 1 * * *` 触发，即每天 01:30 UTC（北京时间 09:30）。GitHub 的计划任务在繁忙时可能延迟数分钟，并不保证准点启动。
+4. 此后工作流由 `15 23 * * *` 触发，即每天 23:15 UTC（北京时间次日 07:15）。GitHub 的计划任务在繁忙时可能延迟。
 
 任一签到或 PushPlus 推送失败时，任务会标记为失败。打开该次运行页面，在 `Artifacts` 区域下载 `checkin-logs-*` 即可查看日志。日志不会主动打印 Cookie，但仍建议仅在私有环境中保存和分享。
 
@@ -92,6 +93,14 @@ COOKIE_MIHOYO=你的完整 Cookie
 ```json
 {"COOKIE_MIHOYO":["账号一Cookie","账号二Cookie"]}
 ```
+
+也可以为单独账号创建额外 Secret，例如 `COOKIES_JSON_EXTRA`，值使用相同格式：
+
+```json
+{"mihoyo":["该账号Cookie"]}
+```
+
+新增这类 Secret 后，需要在 `.github/workflows/checkin.yml` 的任务环境中增加同名映射，工作流才能将 Secret 传给程序。
 
 ### 方式 C：带名称的账号列表
 

@@ -74,7 +74,8 @@ def get_account_secrets(site: str, env_name: str) -> list[AccountSecret]:
     支持以下来源，结果会自动去重：
     1. ``COOKIE_MIHOYO`` 这类直接环境变量；
     2. ``COOKIES_JSON={\"mihoyo\": [\"cookie1\", \"cookie2\"]}``；
-    3. ``ACCOUNTS_JSON=[{\"name\": \"主账号\", \"mihoyo\": {\"cookie\": \"...\"}}]``。
+    3. ``COOKIES_JSON_*`` 命名的额外 JSON Secret；
+    4. ``ACCOUNTS_JSON=[{\"name\": \"主账号\", \"mihoyo\": {\"cookie\": \"...\"}}]``。
     """
 
     accounts: list[AccountSecret] = []
@@ -82,20 +83,32 @@ def get_account_secrets(site: str, env_name: str) -> list[AccountSecret]:
     if direct:
         accounts.append(AccountSecret("默认账号", direct))
 
-    cookies_json = _parse_json_env("COOKIES_JSON")
-    if cookies_json is not None:
+    cookie_json_names = ["COOKIES_JSON"]
+    cookie_json_names.extend(
+        name for name in sorted(os.environ)
+        if name.startswith("COOKIES_JSON_")
+    )
+    for cookie_json_name in cookie_json_names:
+        cookies_json = _parse_json_env(cookie_json_name)
+        if cookies_json is None:
+            continue
         if not isinstance(cookies_json, dict):
-            raise ValueError("COOKIES_JSON 必须是 JSON 对象")
+            raise ValueError(f"{cookie_json_name} 必须是 JSON 对象")
         values = cookies_json.get(site, cookies_json.get(env_name, []))
         if isinstance(values, str):
             values = [values]
         if not isinstance(values, list):
-            raise ValueError(f"COOKIES_JSON 中 {site} 的值必须是字符串或数组")
+            raise ValueError(f"{cookie_json_name} 中 {site} 的值必须是字符串或数组")
         for index, value in enumerate(values, start=1):
             if not isinstance(value, str):
-                raise ValueError(f"COOKIES_JSON 中 {site} 的第 {index} 项必须是字符串")
+                raise ValueError(
+                    f"{cookie_json_name} 中 {site} 的第 {index} 项必须是字符串"
+                )
             if value.strip():
-                accounts.append(AccountSecret(f"JSON账号{index}", value.strip()))
+                label = "JSON账号" if cookie_json_name == "COOKIES_JSON" else (
+                    f"{cookie_json_name.removeprefix('COOKIES_JSON_')}账号"
+                )
+                accounts.append(AccountSecret(f"{label}{index}", value.strip()))
 
     accounts_json = _parse_json_env("ACCOUNTS_JSON")
     if accounts_json is not None:

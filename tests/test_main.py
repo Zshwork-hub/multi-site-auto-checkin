@@ -82,6 +82,16 @@ class AccountConfigTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "第 1 项"):
             get_account_secrets("mihoyo", "COOKIE_MIHOYO")
 
+    @patch.dict(
+        os.environ,
+        {"COOKIES_JSON_EXTRA": '{"mihoyo":["cookie-c"]}'},
+        clear=True,
+    )
+    def test_reads_additional_cookie_json_secret(self) -> None:
+        accounts = get_account_secrets("mihoyo", "COOKIE_MIHOYO")
+        self.assertEqual([account.name for account in accounts], ["EXTRA账号1"])
+        self.assertEqual([account.value for account in accounts], ["cookie-c"])
+
 
 class ReportTests(unittest.TestCase):
     def test_report_counts_and_escapes_remote_text(self) -> None:
