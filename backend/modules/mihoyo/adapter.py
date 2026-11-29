@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import uuid
 
 import requests
@@ -22,6 +23,9 @@ from signers.mihoyo import (
     _json,
     _sign_role,
 )
+
+
+LOGGER = logging.getLogger("checkin.platform.mihoyo")
 
 
 class MiHoYoModule:
@@ -52,39 +56,44 @@ class MiHoYoModule:
         cookie = credential.get("cookie", "").strip()
         if not cookie:
             raise ValueError("缺少 Cookie")
+        credential_id = credential.get("credential_id", "")
         profiles: list[AccountProfile] = []
         with requests.Session() as session:
             for game in SUPPORTED_GAMES:
-                response = session.get(
-                    ROLE_URL,
-                    params={"game_biz": game.game_biz},
-                    headers=_headers(cookie),
-                    timeout=DEFAULT_TIMEOUT,
-                )
-                payload = _json(response)
-                if payload.get("retcode") != 0:
-                    raise ValueError(f"{game.name}获取角色失败（{_api_error(payload)}）")
-                data = payload.get("data") or {}
-                for role in data.get("list") or []:
-                    if not isinstance(role, dict):
-                        continue
-                    uid = str(role.get("game_uid") or "")
-                    region = str(role.get("region") or "")
-                    if not uid or not region:
-                        continue
-                    profiles.append(
-                        AccountProfile(
-                            account_id=str(uuid.uuid5(uuid.NAMESPACE_URL, f"mihoyo:{game.game_biz}:{region}:{uid}")),
-                            module_id="mihoyo",
-                            name=str(role.get("nickname") or "未命名角色"),
-                            external_uid=uid,
-                            metadata={
-                                "game_biz": game.game_biz,
-                                "game_name": game.name,
-                                "region": region,
-                            },
-                        )
+                try:
+                    response = session.get(
+                        ROLE_URL,
+                        params={"game_biz": game.game_biz},
+                        headers=_headers(cookie),
+                        timeout=DEFAULT_TIMEOUT,
                     )
+                    payload = _json(response)
+                    if payload.get("retcode") != 0:
+                        raise ValueError(f"{game.name}获取角色失败（{_api_error(payload)}）")
+                    data = payload.get("data") or {}
+                    for role in data.get("list") or []:
+                        if not isinstance(role, dict):
+                            continue
+                        uid = str(role.get("game_uid") or "")
+                        region = str(role.get("region") or "")
+                        if not uid or not region:
+                            continue
+                        profiles.append(
+                            AccountProfile(
+                                account_id=str(uuid.uuid5(uuid.NAMESPACE_URL, f"mihoyo:{credential_id}:{game.game_biz}:{region}:{uid}")),
+                                module_id="mihoyo",
+                                name=str(role.get("nickname") or "未命名角色"),
+                                external_uid=uid,
+                                credential_id=credential_id,
+                                metadata={
+                                    "game_biz": game.game_biz,
+                                    "game_name": game.name,
+                                    "region": region,
+                                },
+                            )
+                        )
+                except (requests.RequestException, ValueError, TypeError, KeyError) as exc:
+                    LOGGER.warning("[%s] 账号发现失败，继续检查其他游戏：%s", game.name, exc)
         return profiles
 
     def execute_task(

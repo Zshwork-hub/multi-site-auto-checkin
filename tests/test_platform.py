@@ -33,12 +33,22 @@ class PlatformCoreTests(unittest.TestCase):
                 module_id="mihoyo",
                 name="旅行者",
                 external_uid="10001",
-                metadata={"game": "原神", "region": "cn_gf01"},
+                credential_id=credential_id,
+                metadata={"game": "原神", "game_biz": "hk4e_cn", "region": "cn_gf01"},
             )
-            store.upsert_accounts(credential_id, [profile])
+            same_uid_other_game = AccountProfile(
+                account_id="profile-2",
+                module_id="mihoyo",
+                name="星穹铁道角色",
+                external_uid="10001",
+                credential_id=credential_id,
+                metadata={"game": "星穹铁道", "game_biz": "hkrpg_cn", "region": "cn_gf01"},
+            )
+            store.upsert_accounts(credential_id, [profile, same_uid_other_game])
             listed = store.list_accounts("mihoyo")
-            self.assertEqual(listed[0].external_uid, "10001")
-            self.assertNotIn("cookie-secret", listed[0].metadata.values())
+            self.assertEqual(len(listed), 2)
+            self.assertEqual({item.credential_id for item in listed}, {credential_id})
+            self.assertTrue(all("cookie-secret" not in item.metadata.values() for item in listed))
 
             run_id = store.start_run("mihoyo.game_checkin", "profile-1")
             store.finish_run(

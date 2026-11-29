@@ -34,6 +34,7 @@ class AccountProfile:
     module_id: str
     name: str
     external_uid: str
+    credential_id: str = ""
     metadata: Mapping[str, Any] = field(default_factory=dict)
 
 

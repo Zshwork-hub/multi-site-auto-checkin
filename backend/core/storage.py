@@ -69,10 +69,10 @@ class SQLitePlatformStore:
                     credential_id TEXT NOT NULL REFERENCES credentials(id) ON DELETE CASCADE,
                     name TEXT NOT NULL,
                     external_uid TEXT NOT NULL,
+                    identity_key TEXT NOT NULL UNIQUE,
                     metadata_json TEXT NOT NULL DEFAULT '{}',
                     status TEXT NOT NULL DEFAULT 'active',
-                    created_at TEXT NOT NULL,
-                    UNIQUE(module_id, credential_id, external_uid)
+                    created_at TEXT NOT NULL
                 );
                 CREATE TABLE IF NOT EXISTS runs (
                     id TEXT PRIMARY KEY,
@@ -94,6 +94,23 @@ class SQLitePlatformStore:
                 );
                 """
             )
+
+    @staticmethod
+    def _account_identity(
+        module_id: str,
+        credential_id: str,
+        metadata: dict[str, Any],
+        external_uid: str,
+    ) -> str:
+        return ":".join(
+            (
+                module_id,
+                credential_id,
+                str(metadata.get("game_biz") or ""),
+                str(metadata.get("region") or ""),
+                external_uid,
+            )
+        )
 
     def save_manual_cookie(self, module_id: str, name: str, cookie: str) -> str:
         if not cookie.strip():
@@ -127,12 +144,19 @@ class SQLitePlatformStore:
         now = datetime.now(timezone.utc).isoformat()
         with self._connection() as connection:
             for account in accounts:
+                metadata = dict(account.metadata)
+                identity_key = self._account_identity(
+                    account.module_id,
+                    credential_id,
+                    metadata,
+                    account.external_uid,
+                )
                 connection.execute(
                     """
                     INSERT INTO accounts
-                        (id, module_id, credential_id, name, external_uid, metadata_json, created_at)
-                    VALUES (?, ?, ?, ?, ?, ?, ?)
-                    ON CONFLICT(module_id, credential_id, external_uid) DO UPDATE SET
+                        (id, module_id, credential_id, name, external_uid, identity_key, metadata_json, created_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(identity_key) DO UPDATE SET
                         name = excluded.name,
                         metadata_json = excluded.metadata_json,
                         status = 'active'
@@ -143,7 +167,8 @@ class SQLitePlatformStore:
                         credential_id,
                         account.name,
                         account.external_uid,
-                        json.dumps(dict(account.metadata), ensure_ascii=False),
+                        identity_key,
+                        json.dumps(metadata, ensure_ascii=False),
                         now,
                     ),
                 )
@@ -163,6 +188,7 @@ class SQLitePlatformStore:
                 module_id=row["module_id"],
                 name=row["name"],
                 external_uid=row["external_uid"],
+                credential_id=row["credential_id"],
                 metadata=json.loads(row["metadata_json"]),
             )
             for row in rows
@@ -185,10 +211,12 @@ class SQLitePlatformStore:
         items: tuple[TaskItemResult, ...] = (),
     ) -> None:
         with self._connection() as connection:
-            connection.execute(
+            cursor = connection.execute(
                 "UPDATE runs SET status = ?, summary = ?, finished_at = ? WHERE id = ?",
                 (status, summary, datetime.now(timezone.utc).isoformat(), run_id),
             )
+            if cursor.rowcount != 1:
+                raise KeyError(f"运行记录不存在：{run_id}")
             connection.executemany(
                 """
                 INSERT INTO run_items (run_id, game, role_uid, status, reward, message)
