@@ -29,7 +29,7 @@ python -m backend.manage_credentials --module mihoyo --name "米游社账号一"
 
 命令会隐藏输入内容。Cookie 加密后写入 SQLite，账号列表和运行记录不会包含 Cookie 原文。
 
-## 后续阶段
+## 平台任务
 
 ## 手动运行任务
 
@@ -50,3 +50,15 @@ python -m backend.run_scheduler --database data/platform.db --task-id mihoyo.gam
 ```
 
 调度器当前只在独立分支中运行。新平台稳定前不修改旧工作流，也不删除旧 Secrets。
+
+## 米游社二维码登录
+
+二维码登录会话只保存在当前进程内。确认登录后，服务会从同一个 HTTP 会话收集登录 Cookie，并通过 Fernet 加密后写入 SQLite。
+
+```powershell
+python -m backend.qr_login --database data/platform.db --name "米游社二维码账号"
+```
+
+命令会生成二维码图片并打印保存路径。用米游社 App 扫码确认后，程序会轮询登录状态，保存成功后删除二维码图片。二维码默认有效期为 180 秒，轮询间隔默认 2 秒。
+
+二维码登录使用米游社网页 Passport 接口，接口状态包括未扫码、已扫码和已确认。二维码 ticket、设备 ID 和登录 Cookie 不会写入日志。
