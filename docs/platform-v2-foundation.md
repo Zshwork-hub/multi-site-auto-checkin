@@ -62,3 +62,21 @@ python -m backend.qr_login --database data/platform.db --name "米游社二维�
 命令会生成二维码图片并打印保存路径。用米游社 App 扫码确认后，程序会轮询登录状态，保存成功后删除二维码图片。二维码默认有效期为 180 秒，轮询间隔默认 2 秒。
 
 二维码登录使用米游社网页 Passport 接口，接口状态包括未扫码、已扫码和已确认。二维码 ticket、设备 ID 和登录 Cookie 不会写入日志。
+
+## 二维码登录 HTTP API
+
+安装依赖后，可以启动本地 API：
+
+```powershell
+python -m backend.web.server --host 127.0.0.1 --port 8000
+```
+
+接口包括：
+
+```text
+POST /api/modules/mihoyo/qr/start
+GET  /api/modules/mihoyo/qr/{session_id}
+POST /api/modules/mihoyo/qr/{session_id}/cancel
+```
+
+`start` 返回二维码 PNG 的 Base64 内容和会话 ID。客户端使用 `session_id` 轮询状态，确认成功后响应会返回加密凭据的 ID。API 不返回 ticket、设备 ID 或 Cookie 原文。

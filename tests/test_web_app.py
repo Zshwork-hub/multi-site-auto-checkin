@@ -1,0 +1,32 @@
+from __future__ import annotations
+
+import unittest
+import importlib.util
+from unittest.mock import Mock
+
+if importlib.util.find_spec("fastapi"):
+    from backend.web.app import create_app
+else:
+    create_app = None
+
+
+class WebAppTests(unittest.TestCase):
+    @unittest.skipUnless(create_app is not None, "fastapi 未安装，CI 安装 requirements 后执行")
+    def test_app_exposes_qr_routes_with_injected_service(self) -> None:
+        service = Mock()
+        service.start.return_value = Mock(
+            session_id="session-1",
+            status="Created",
+            message="二维码已生成",
+            qr_png_base64="cG5n",
+        )
+        app = create_app({"mihoyo": service})
+        paths = {route.path for route in app.routes}
+        self.assertIn("/health", paths)
+        self.assertIn("/api/modules/{module_id}/qr/start", paths)
+        self.assertIn("/api/modules/{module_id}/qr/{session_id}", paths)
+        self.assertIn("/api/modules/{module_id}/qr/{session_id}/cancel", paths)
+
+
+if __name__ == "__main__":
+    unittest.main()
