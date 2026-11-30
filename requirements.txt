@@ -1,3 +1,4 @@
 requests==2.32.5
 cryptography==46.0.3
+APScheduler==3.11.0
 

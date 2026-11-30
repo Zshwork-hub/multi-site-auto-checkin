@@ -31,4 +31,22 @@ python -m backend.manage_credentials --module mihoyo --name "米游社账号一"
 
 ## 后续阶段
 
-下一步接入统一执行器和手动运行接口，再实现调度器。新平台稳定前不修改旧工作流，也不删除旧 Secrets。
+## 手动运行任务
+
+在设置 `PLATFORM_MASTER_KEY` 后，可以手动执行米游社任务：
+
+```powershell
+python -m backend.run_task mihoyo.game_checkin --database data/platform.db
+```
+
+执行器会重新发现凭据对应的角色，将角色元数据写入数据库，然后按角色创建运行记录和明细。
+
+## 启动调度器
+
+调度器默认使用北京时间每天 07:15 执行新平台的米游社任务：
+
+```powershell
+python -m backend.run_scheduler --database data/platform.db --task-id mihoyo.game_checkin --hour 7 --minute 15
+```
+
+调度器当前只在独立分支中运行。新平台稳定前不修改旧工作流，也不删除旧 Secrets。

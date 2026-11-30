@@ -140,6 +140,25 @@ class SQLitePlatformStore:
         cookie = self._cipher.decrypt(bytes(row["encrypted_value"])).decode("utf-8")
         return {"module_id": row["module_id"], "cookie": cookie}
 
+    def list_credentials(self, module_id: str | None = None) -> list[dict[str, str]]:
+        query = "SELECT id, module_id, name, credential_type FROM credentials WHERE status = 'active'"
+        params: tuple[Any, ...] = ()
+        if module_id:
+            query += " AND module_id = ?"
+            params = (module_id,)
+        query += " ORDER BY created_at, id"
+        with self._connection() as connection:
+            rows = connection.execute(query, params).fetchall()
+        return [
+            {
+                "credential_id": row["id"],
+                "module_id": row["module_id"],
+                "name": row["name"],
+                "credential_type": row["credential_type"],
+            }
+            for row in rows
+        ]
+
     def upsert_accounts(self, credential_id: str, accounts: list[AccountProfile]) -> None:
         now = datetime.now(timezone.utc).isoformat()
         with self._connection() as connection:
@@ -193,6 +212,23 @@ class SQLitePlatformStore:
             )
             for row in rows
         ]
+
+    def get_account(self, account_id: str) -> AccountProfile:
+        with self._connection() as connection:
+            row = connection.execute(
+                "SELECT * FROM accounts WHERE id = ? AND status = 'active'",
+                (account_id,),
+            ).fetchone()
+        if row is None:
+            raise KeyError(f"账号不存在：{account_id}")
+        return AccountProfile(
+            account_id=row["id"],
+            module_id=row["module_id"],
+            name=row["name"],
+            external_uid=row["external_uid"],
+            credential_id=row["credential_id"],
+            metadata=json.loads(row["metadata_json"]),
+        )
 
     def start_run(self, task_id: str, account_id: str) -> str:
         run_id = str(uuid.uuid4())
