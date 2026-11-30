@@ -73,15 +73,21 @@ class TaskExecutor:
         module = self._module_for_task(task_id)
         module_id = module.get_manifest().module_id
         discovery_errors: list[str] = []
+        synced_credentials: set[str] = set()
         for credential in self.store.list_credentials(module_id):
             try:
                 self.sync_credential_accounts(credential["credential_id"])
+                synced_credentials.add(credential["credential_id"])
             except Exception as exc:
                 detail = f"{credential['name']}：{exc}"
                 discovery_errors.append(detail)
                 LOGGER.exception("账号同步失败：%s", detail)
 
-        accounts = self.store.list_accounts(module_id)
+        accounts = [
+            account
+            for account in self.store.list_accounts(module_id)
+            if account.credential_id in synced_credentials
+        ]
         run_ids: list[str] = []
         items: list[TaskItemResult] = []
         failures = list(discovery_errors)

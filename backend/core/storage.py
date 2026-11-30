@@ -94,6 +94,60 @@ class SQLitePlatformStore:
                 );
                 """
             )
+            columns = {
+                row["name"] for row in connection.execute("PRAGMA table_info(accounts)")
+            }
+            if "identity_key" not in columns:
+                self._migrate_accounts_table(connection)
+
+    def _migrate_accounts_table(self, connection: sqlite3.Connection) -> None:
+        """迁移第一阶段早期版本的账号表，补充跨游戏唯一键。"""
+
+        connection.execute("ALTER TABLE accounts RENAME TO accounts_legacy")
+        connection.execute(
+            """
+            CREATE TABLE accounts (
+                id TEXT PRIMARY KEY,
+                module_id TEXT NOT NULL,
+                credential_id TEXT NOT NULL REFERENCES credentials(id) ON DELETE CASCADE,
+                name TEXT NOT NULL,
+                external_uid TEXT NOT NULL,
+                identity_key TEXT NOT NULL UNIQUE,
+                metadata_json TEXT NOT NULL DEFAULT '{}',
+                status TEXT NOT NULL DEFAULT 'active',
+                created_at TEXT NOT NULL
+            )
+            """
+        )
+        rows = connection.execute("SELECT * FROM accounts_legacy").fetchall()
+        for row in rows:
+            metadata = json.loads(row["metadata_json"] or "{}")
+            identity_key = self._account_identity(
+                row["module_id"],
+                row["credential_id"],
+                metadata,
+                row["external_uid"],
+            )
+            connection.execute(
+                """
+                INSERT OR IGNORE INTO accounts
+                    (id, module_id, credential_id, name, external_uid, identity_key,
+                     metadata_json, status, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    row["id"],
+                    row["module_id"],
+                    row["credential_id"],
+                    row["name"],
+                    row["external_uid"],
+                    identity_key,
+                    row["metadata_json"],
+                    row["status"],
+                    row["created_at"],
+                ),
+            )
+        connection.execute("DROP TABLE accounts_legacy")
 
     @staticmethod
     def _account_identity(
