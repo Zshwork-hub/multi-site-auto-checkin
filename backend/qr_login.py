@@ -29,12 +29,11 @@ def main() -> int:
     service = MiHoYoQRLoginService(store)
     started = service.start()
     qr_path = Path(args.qr_file)
-    qr_path.parent.mkdir(parents=True, exist_ok=True)
-    qr_path.write_bytes(base64.b64decode(started.qr_png_base64))
-    print(f"二维码已保存到：{qr_path.resolve()}")
-    print("请用米游社 App 扫码并确认，按 Ctrl+C 取消。")
-
     try:
+        qr_path.parent.mkdir(parents=True, exist_ok=True)
+        qr_path.write_bytes(base64.b64decode(started.qr_png_base64))
+        print(f"二维码已保存到：{qr_path.resolve()}")
+        print("请用米游社 App 扫码并确认，按 Ctrl+C 取消。")
         while True:
             status = service.poll(started.session_id, args.name)
             print(status.message)
@@ -42,6 +41,7 @@ def main() -> int:
                 return 0 if status.status == "Confirmed" else 1
             time.sleep(args.interval)
     finally:
+        service.cancel(started.session_id)
         try:
             qr_path.unlink(missing_ok=True)
         except OSError:

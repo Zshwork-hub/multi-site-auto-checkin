@@ -13,6 +13,7 @@ import time
 import uuid
 from dataclasses import dataclass
 from typing import Callable
+from urllib.parse import urlparse
 
 import requests
 
@@ -116,7 +117,15 @@ class MiHoYoQRLoginService:
             data = payload["data"]
             login_url = data.get("url")
             ticket = data.get("ticket")
-            if not isinstance(login_url, str) or not isinstance(ticket, str):
+            parsed_url = urlparse(login_url) if isinstance(login_url, str) else None
+            if (
+                not isinstance(login_url, str)
+                or not login_url.strip()
+                or not isinstance(ticket, str)
+                or not ticket.strip()
+                or parsed_url.scheme != "https"
+                or parsed_url.hostname != "user.mihoyo.com"
+            ):
                 raise QRLoginError("二维码接口缺少 URL 或 ticket")
 
             now = time.time()
@@ -145,10 +154,10 @@ class MiHoYoQRLoginService:
             raise
 
     def poll(self, session_id: str, account_name: str = "二维码账号") -> QRLoginStatus:
-        self._cleanup_expired()
         session = self._sessions.get(session_id)
         if session is None:
             raise QRLoginError("二维码会话不存在或已结束")
+        self._cleanup_expired(exclude={session_id})
         if session.credential_id:
             return QRLoginStatus(session_id, "Confirmed", "二维码登录已完成", session.credential_id)
         if time.time() >= session.expires_at:
@@ -165,6 +174,9 @@ class MiHoYoQRLoginService:
             payload = self._json(response)
         except requests.RequestException as exc:
             raise QRLoginError(f"查询二维码状态失败：{exc.__class__.__name__}") from exc
+        except QRLoginError:
+            self._close(session_id)
+            raise
 
         retcode = payload.get("retcode")
         if retcode == -3501:
@@ -206,10 +218,14 @@ class MiHoYoQRLoginService:
         cookies = requests.utils.dict_from_cookiejar(http.cookies)
         return "; ".join(f"{key}={value}" for key, value in cookies.items())
 
-    def _cleanup_expired(self) -> None:
+    def cancel(self, session_id: str) -> None:
+        self._close(session_id)
+
+    def _cleanup_expired(self, exclude: set[str] | None = None) -> None:
         now = time.time()
+        excluded = exclude or set()
         for session_id, session in list(self._sessions.items()):
-            if now >= session.expires_at:
+            if session_id not in excluded and now >= session.expires_at:
                 self._close(session_id)
 
     def _close_http_only(self, session_id: str) -> None:

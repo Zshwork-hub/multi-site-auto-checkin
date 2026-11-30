@@ -33,7 +33,7 @@ class FakeSession:
     def post(self, url, **kwargs):
         self.calls += 1
         if self.calls == 1:
-            return FakeResponse({"retcode": 0, "data": {"url": "https://example/qr", "ticket": "ticket"}})
+            return FakeResponse({"retcode": 0, "data": {"url": "https://user.mihoyo.com/qr", "ticket": "ticket"}})
         self.cookies.set("ltoken_v2", "secret-token", domain="passport-api.miyoushe.com")
         return FakeResponse({"retcode": 0, "data": {"status": "Confirmed"}})
 
@@ -56,6 +56,18 @@ class QRLoginTests(unittest.TestCase):
             self.assertTrue(scanned.credential_id)
             credential = store.get_credential(scanned.credential_id)
             self.assertEqual(credential["cookie"], "ltoken_v2=secret-token")
+            self.assertTrue(session.closed)
+
+    @patch.object(MiHoYoQRLoginService, "_qr_png_base64", return_value="cG5n")
+    def test_expired_session_returns_expired_status(self, _qr_png) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            store = SQLitePlatformStore(Path(directory) / "platform.db", Fernet.generate_key())
+            session = FakeSession()
+            service = MiHoYoQRLoginService(store, session_factory=lambda: session, ttl_seconds=30)
+            started = service.start()
+            service._sessions[started.session_id].expires_at = 0
+            status = service.poll(started.session_id)
+            self.assertEqual(status.status, "Expired")
             self.assertTrue(session.closed)
 
 
