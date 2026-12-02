@@ -26,6 +26,11 @@ class WebAppTests(unittest.TestCase):
         self.assertIn("/api/modules/{module_id}/qr/start", paths)
         self.assertIn("/api/modules/{module_id}/qr/{session_id}", paths)
         self.assertIn("/api/modules/{module_id}/qr/{session_id}/cancel", paths)
+        self.assertIn("/api/modules", paths)
+        self.assertIn("/api/tasks/{task_id:path}/run", paths)
+        self.assertIn("/api/accounts", paths)
+        self.assertIn("/api/runs", paths)
+        self.assertIn("/api/runs/{run_id}", paths)
 
 
 if __name__ == "__main__":

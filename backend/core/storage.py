@@ -332,3 +332,32 @@ class SQLitePlatformStore:
             finished_at=datetime.fromisoformat(row["finished_at"]) if row["finished_at"] else None,
             summary=row["summary"],
         )
+
+    def list_runs(self, limit: int = 50) -> list[RunRecord]:
+        limit = max(1, min(limit, 200))
+        with self._connection() as connection:
+            rows = connection.execute(
+                "SELECT * FROM runs ORDER BY started_at DESC LIMIT ?", (limit,)
+            ).fetchall()
+        return [
+            RunRecord(
+                run_id=row["id"],
+                task_id=row["task_id"],
+                account_id=row["account_id"],
+                status=row["status"],
+                started_at=datetime.fromisoformat(row["started_at"]),
+                finished_at=datetime.fromisoformat(row["finished_at"])
+                if row["finished_at"]
+                else None,
+                summary=row["summary"],
+            )
+            for row in rows
+        ]
+
+    def get_run_items(self, run_id: str) -> list[dict[str, str]]:
+        with self._connection() as connection:
+            rows = connection.execute(
+                "SELECT game, role_uid, status, reward, message FROM run_items WHERE run_id = ? ORDER BY id",
+                (run_id,),
+            ).fetchall()
+        return [dict(row) for row in rows]
