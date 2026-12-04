@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import argparse
 import importlib
 import inspect
+import logging
 import os
 import pkgutil
 import random
@@ -11,6 +13,7 @@ import sys
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
+from typing import TextIO
 
 import signers
 from signers.base import LOGGER, beijing_now, markdown_escape, push_message, safe_message, setup_logging
@@ -122,9 +125,7 @@ def build_report(results: list[SignerResult]) -> str:
     return "\n".join(lines)
 
 
-def main() -> int:
-    log_file = setup_logging()
-    LOGGER.info("签到任务启动，日志文件：%s", log_file)
+def _run_checkin(summary: TextIO | None) -> int:
     entries = discover_signers()
     if not entries:
         LOGGER.error("未发现任何 sign_* 签到函数")
@@ -148,9 +149,36 @@ def main() -> int:
         pushed, push_detail = False, safe_message(exc)
     LOGGER.info("%s [PushPlus] %s", "✅" if pushed else "❌", push_detail)
 
-    # 任一站点或推送失败时返回非零，以触发 Actions 的失败日志 Artifact。
+    if summary is not None:
+        for result in results:
+            print(f"[{result.site_name}] {'通过' if result.success else '失败'}", file=summary)
+        successes = sum(result.success for result in results)
+        print(f"站点共 {len(results)} 个，通过 {successes} 个，失败 {len(results) - successes} 个。", file=summary)
+        print(f"[PushPlus] {'已发送' if pushed else '发送失败'}", file=summary)
+
     return 0 if all(result.success for result in results) and pushed else 1
 
 
+def main(*, summary: TextIO | None = None) -> int:
+    if summary is None:
+        log_file = setup_logging()
+        LOGGER.info("签到任务启动，日志文件：%s", log_file)
+        return _run_checkin(summary=None)
+
+    # 只将程序生成的站点状态写入文件。工作流会丢弃进程的其他输出。
+    original_level = logging.root.manager.disable
+    logging.disable(logging.CRITICAL)
+    try:
+        return _run_checkin(summary=summary)
+    finally:
+        logging.disable(original_level)
+
+
 if __name__ == "__main__":
-    sys.exit(main())
+    parser = argparse.ArgumentParser(description="运行签到并推送报告")
+    parser.add_argument("--public-summary", type=argparse.FileType("w", encoding="utf-8"), metavar="FILE")
+    args = parser.parse_args()
+    if args.public_summary is None:
+        sys.exit(main())
+    with args.public_summary:
+        sys.exit(main(summary=args.public_summary))

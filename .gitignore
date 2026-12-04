@@ -2,6 +2,12 @@ __pycache__/
 *.py[cod]
 .venv/
 .env
+.env.*
 logs/
 .pytest_cache/
+/data/
+*.db
+*.db-*
+*.sqlite*
+*.har
 

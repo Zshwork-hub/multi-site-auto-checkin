@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import io
 import os
 import types
 import unittest
@@ -120,6 +121,27 @@ class AccountConfigTests(unittest.TestCase):
 
 
 class ReportTests(unittest.TestCase):
+    def test_public_summary_excludes_private_signer_and_push_details(self) -> None:
+        def sign_fixture():
+            main.LOGGER.error("private-debug-line")
+            return False, "private-role-uid"
+
+        summary = io.StringIO()
+        entries = [main.SignerEntry("米游社", sign_fixture)]
+        with patch("main.discover_signers", return_value=entries), patch(
+            "main.push_message", return_value=(False, "private-push-error")
+        ) as push, patch("main.setup_logging") as setup:
+            result = main.main(summary=summary)
+
+        self.assertEqual(result, 1)
+        setup.assert_not_called()
+        self.assertIn("private-role-uid", push.call_args.args[0])
+        self.assertEqual(summary.getvalue().splitlines(), [
+            "[米游社] 失败",
+            "站点共 1 个，通过 0 个，失败 1 个。",
+            "[PushPlus] 发送失败",
+        ])
+
     def test_report_counts_and_escapes_remote_text(self) -> None:
         report = main.build_report(
             [

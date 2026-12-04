@@ -18,7 +18,7 @@ import requests
 LOGGER = logging.getLogger("checkin")
 # 北京自 1991 年后不实行夏令时；固定 UTC+8 可避免 Windows 缺少 IANA tzdata。
 BEIJING_TZ = timezone(timedelta(hours=8), name="Asia/Shanghai")
-PUSHPLUS_URL = "http://www.pushplus.plus/send"
+PUSHPLUS_URL = "https://www.pushplus.plus/send"
 DEFAULT_TIMEOUT = 15
 
 
