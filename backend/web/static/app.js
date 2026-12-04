@@ -1,13 +1,15 @@
 "use strict";
 
 const byId = (id) => document.getElementById(id);
-const credentialUrl = "/api/modules/mihoyo/credentials";
-const qrUrl = "/api/modules/mihoyo/qr";
-const taskUrl = "/api/tasks/mihoyo.game_checkin/run";
+let catalog = [];
+const activeModule = () => catalog.find(module => module.module_id === byId("module-select").value);
+const activeTask = () => activeModule()?.tasks.find(task => task.task_id === byId("task-select").value);
+const moduleUrl = id => `/api/modules/${encodeURIComponent(id)}`;
+const qrUrl = id => `${moduleUrl(id)}/qr`;
 const dateFormat = new Intl.DateTimeFormat("zh-CN", {
   timeZone: "Asia/Shanghai", dateStyle: "short", timeStyle: "medium", hourCycle: "h23",
 });
-const statusLabels = { success: "成功", failed: "失败", skipped: "跳过", running: "运行中" };
+const statusLabels = { success: "成功", failed: "失败", skipped: "跳过", running: "运行中", interrupted: "运行中断" };
 const accounts = byId("account-list");
 const history = byId("run-list");
 const loginDialog = byId("login-dialog");
@@ -21,6 +23,13 @@ let profiles = [];
 let running = false;
 let login = null;
 let loadingHistory = false;
+let todayRuns = [];
+let scheduledToday = {};
+let schedulerEnabled = false;
+
+const beijingClock = new Intl.DateTimeFormat("en-GB", {
+  timeZone: "Asia/Shanghai", hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+});
 
 function node(tag, value = "", className = "") {
   const element = document.createElement(tag);
@@ -71,40 +80,163 @@ function stateLabel(status) {
   return node("span", statusLabels[status] || "未知", `status ${status}`);
 }
 
+function chooseTasks(preferred) {
+  const tasks = activeModule()?.tasks || [];
+  const picker = byId("task-select");
+  picker.replaceChildren(...tasks.map(task => new Option(task.name, task.task_id)));
+  if (tasks.some(task => task.task_id === preferred)) picker.value = preferred;
+  picker.hidden = tasks.length < 2;
+  renderAccounts();
+}
+
+async function loadCatalog() {
+  const moduleId = byId("module-select").value;
+  const taskId = byId("task-select").value;
+  if (platformUser) {
+    catalog = await api("/api/catalog");
+  } else {
+    const [modules, tasks] = await Promise.all([api("/api/modules"), api("/api/tasks")]);
+    catalog = modules.map(module => ({ ...module, tasks: tasks.filter(task => task.module_id === module.module_id)
+      .map(task => ({ ...task, enabled: true })) }));
+  }
+  const picker = byId("module-select");
+  picker.replaceChildren(...catalog.map(module => new Option(module.display_name, module.module_id)));
+  if (catalog.some(module => module.module_id === moduleId)) picker.value = moduleId;
+  picker.hidden = catalog.length < 2;
+  chooseTasks(taskId);
+  renderToday();
+}
+
+function renderToday() {
+  byId("today").hidden = !platformUser;
+  if (!platformUser) return;
+  const now = new Date();
+  const board = byId("today-tasks");
+  board.replaceChildren();
+  for (const module of catalog) {
+    const bindings = credentials.filter(binding => binding.module_id === module.module_id);
+    const enabledBindings = new Set(bindings.filter(binding => binding.enabled).map(binding => binding.credential_id));
+    for (const task of module.tasks) {
+      if (!bindings.length) continue;
+      const runs = todayRuns.filter(row => row.task_id === task.task_id &&
+        (!row.credential_id || enabledBindings.has(row.credential_id)));
+      const schedule = scheduledToday[task.task_id];
+      const latestByTarget = new Map();
+      const recoveredBindings = new Set();
+      for (const row of runs) {
+        if (!row.account_id && row.credential_id && recoveredBindings.has(row.credential_id)) continue;
+        const key = row.account_id || row.credential_id || row.run_id;
+        if (!latestByTarget.has(key)) latestByTarget.set(key, row);
+        if (row.account_id && row.credential_id) recoveredBindings.add(row.credential_id);
+      }
+      const latest = [...latestByTarget.values()];
+      const failed = latest.filter(row => row.status === "failed");
+      const run = failed[0] || latest.find(row => row.status === "interrupted") || latest[0];
+      const paused = !enabledBindings.size || !task.scheduled || !task.enabled || module.audience === "paused";
+      const recovered = latest.some(row => schedule?.interrupted_at && Date.parse(row.started_at) > Date.parse(schedule.interrupted_at));
+      const scheduleNeedsAttention = schedule?.status === "running" ||
+        (schedule?.status === "interrupted" && !recovered);
+      const status = scheduleNeedsAttention ? schedule.status
+        : failed.length ? "failed" : run?.status || schedule?.status;
+      const actualStart = scheduleNeedsAttention ? schedule.started_at : run?.started_at || schedule?.started_at;
+      const missed = beijingClock.format(now) >= task.time && !status;
+      const detail = status
+        ? [statusLabels[status],
+          actualStart ? beijingClock.format(new Date(actualStart)) : "", status === "failed" ? run?.summary : "", paused ? "定时已暂停" : ""].filter(Boolean).join(" · ")
+        : paused ? "已暂停" : !schedulerEnabled ? "定时服务未启动"
+          : missed ? `计划 ${task.time} · 尚未执行` : `计划 ${task.time} 执行`;
+      const row = adminRow(task.name, detail);
+      const actions = node("div", "", "actions");
+      if (run) actions.append(button("详情", () => showRun(run.run_id)));
+      if (module.audience !== "paused") {
+        actions.append(button(task.enabled ? "暂停我的任务" : "启用我的任务", async () => {
+          try {
+            await api(`/api/personal/tasks/${encodeURIComponent(task.task_id)}`, "PUT", { enabled: !task.enabled });
+            await loadCatalog();
+          } catch (error) {
+            notice(byId("account-status"), error.message, true);
+          }
+        }));
+      }
+      row.append(actions);
+      board.append(row);
+    }
+  }
+  if (!board.children.length) board.append(node("p", "绑定账号后可查看任务计划和结果。", "muted"));
+}
+
+function editBinding(credential) {
+  const name = node("input");
+  name.value = credential.name;
+  name.required = true;
+  name.maxLength = 80;
+  const enabled = node("input");
+  enabled.type = "checkbox";
+  enabled.checked = credential.enabled;
+  const fields = [settingField("账号备注", name), settingField("启用账号", enabled)];
+  adminDialog("账号设置", settingForm(fields, "保存", async () => {
+    await api(`/api/credentials/${encodeURIComponent(credential.credential_id)}`, "PATCH",
+      { name: name.value, enabled: enabled.checked });
+    byId("admin-dialog").close();
+    await loadAccounts();
+  }), button("解绑账号", () => unbindAccount(credential)));
+}
+
+function unbindAccount(credential) {
+  const confirm = button("解绑账号", async () => {
+    confirm.disabled = true;
+    try {
+      await api(`/api/credentials/${encodeURIComponent(credential.credential_id)}`, "DELETE");
+      byId("admin-dialog").close();
+      await loadAccounts();
+      notice(byId("account-status"), "已解绑");
+    } catch (error) {
+      notice(byId("account-status"), error.message, true);
+      byId("admin-dialog").close();
+    }
+  });
+  adminDialog(`解绑 ${credential.name}`, node("p", "解绑会删除保存的登录凭据，历史记录仍可查看。"), confirm);
+}
+
 function renderAccounts() {
-  byId("account-count").textContent = `${credentials.length} 个账号 · ${profiles.length} 个游戏角色`;
-  byId("run-all").disabled = !credentials.length || running || pending.size > 0;
-  byId("add-account").disabled = running || pending.size > 0;
+  const module = activeModule();
+  const visible = credentials.filter(binding => binding.module_id === module?.module_id);
+  const unit = module?.account_unit || "账号";
+  byId("accounts-title").textContent = module ? `${module.display_name}账号` : "绑定账号";
+  byId("account-count").textContent = `${visible.length} 个账号`;
+  byId("run-all").disabled = !visible.some(binding => binding.enabled) || !activeTask()?.enabled || module?.audience === "paused" || running || pending.size > 0;
+  byId("add-account").disabled = !module || module.audience === "paused" || running || pending.size > 0;
   accounts.replaceChildren();
-  if (!credentials.length) {
-    const placeholder = empty("还没有添加米游社账号", "添加后即可查询绑定的游戏角色并运行签到。");
+  if (!visible.length) {
+    const placeholder = empty(module ? "还没有绑定账号" : "暂无开放的签到模块");
     placeholder.classList.add("panel");
     accounts.append(placeholder);
     return;
   }
-  for (const credential of credentials) {
+  for (const credential of visible) {
     const id = credential.credential_id;
     const roles = profiles.filter((role) => role.credential_id === id);
     const card = node("article", "", "account-card");
     const heading = node("div", "", "card-heading");
     const identity = node("div");
-    identity.append(node("h3", credential.name), node("p", `${roles.length} 个游戏角色`, "muted"));
+    identity.append(node("h3", credential.name));
+    if (!credential.enabled) identity.append(node("p", "已暂停", "muted"));
     const actions = node("div", "", "actions");
-    const busy = running || pending.size > 0;
+    const busy = running || pending.size > 0 || module.audience === "paused";
     actions.append(
-      button("更新登录", () => openLogin(credential), busy),
-      button(pending.has(id) ? "查询中…" : "刷新角色", () => syncAccount(id), busy),
-      button("签到此账号", () => runCheckin(id), busy),
+      button("更新登录", () => openLogin(credential), busy || !credential.enabled),
+      button("运行此账号", () => runCheckin(id), busy || !credential.enabled || !activeTask()?.enabled),
+      button("账号设置", () => editBinding(credential), running || pending.size > 0),
     );
     heading.append(identity, actions);
     card.append(heading);
     if (roleMessages.has(id)) {
       const { message, error } = roleMessages.get(id);
       card.append(node("p", message, `no-roles ${error ? "status failed" : "muted"}`));
-    } else if (!roles.length) {
-      card.append(node("p", "点击「刷新角色」查询已绑定的游戏。", "muted no-roles"));
     }
-    if (roles.length) {
+    if (roles.length && unit !== "账号") {
+      const details = node("details");
+      details.append(node("summary", `查看 ${roles.length} 个${unit}`));
       const list = node("ul", "", "role-list");
       for (const role of roles) {
         const row = node("li", "", "role");
@@ -116,7 +248,8 @@ function renderAccounts() {
         row.append(location);
         list.append(row);
       }
-      card.append(list);
+      details.append(list);
+      card.append(details);
     }
     accounts.append(card);
   }
@@ -125,10 +258,11 @@ function renderAccounts() {
 async function loadAccounts() {
   accounts.setAttribute("aria-busy", "true");
   try {
-    const [saved, roles] = await Promise.all([api("/api/credentials"), api("/api/accounts?module_id=mihoyo")]);
-    credentials = saved.filter((credential) => credential.module_id === "mihoyo");
+    const [saved, roles] = await Promise.all([api("/api/credentials"), api("/api/accounts")]);
+    credentials = saved;
     profiles = roles;
     renderAccounts();
+    renderToday();
   } finally {
     accounts.setAttribute("aria-busy", "false");
   }
@@ -139,12 +273,12 @@ async function syncAccount(id, justSaved = false) {
   roleMessages.delete(id);
   renderAccounts();
   const area = byId("account-status");
-  notice(area, justSaved ? "登录已保存，正在查找游戏角色…" : "正在查询游戏角色…");
+  notice(area, justSaved ? "登录已保存，正在确认绑定…" : "正在确认绑定…");
   try {
     const { role_count: count, warning } = await api(`/api/credentials/${encodeURIComponent(id)}/sync`, "POST");
     if (warning) roleMessages.set(id, { message: warning, error: true });
-    else if (!count) roleMessages.set(id, { message: "没有找到绑定的游戏角色。" });
-    notice(area, warning || (count ? `已找到 ${count} 个游戏角色。` : "角色查询已完成。"), Boolean(warning));
+    else if (!count) roleMessages.set(id, { message: "没有找到可执行的账号或角色。" });
+    notice(area, warning || "绑定查询已完成。", Boolean(warning));
   } catch (error) {
     roleMessages.set(id, { message: error.message, error: true });
     notice(area, justSaved ? `登录已保存。${error.message}` : error.message, true);
@@ -173,7 +307,8 @@ function itemList(items) {
 }
 
 async function runCheckin(id) {
-  if (running || pending.size) return;
+  const task = activeTask();
+  if (!task || running || pending.size) return;
   running = true;
   renderAccounts();
   const area = byId("account-status");
@@ -182,10 +317,15 @@ async function runCheckin(id) {
   notice(area, "正在查找角色并签到，请稍候…");
   try {
     const query = id ? `?credential_id=${encodeURIComponent(id)}` : "";
-    const report = await api(`${taskUrl}${query}`, "POST");
-    notice(area, report.status === "failed" ? "签到完成，部分操作失败。" : "签到任务已结束。", report.status === "failed");
+    const report = await api(`/api/tasks/${encodeURIComponent(task.task_id)}/run${query}`, "POST");
+    notice(area, "");
     resultPanel.replaceChildren(stateLabel(report.status), node("p", report.message));
-    if (report.items.length) resultPanel.append(itemList(report.items));
+    if (report.items.length) {
+      const details = node("details");
+      details.open = report.status === "failed";
+      details.append(node("summary", "查看详情"), itemList(report.items));
+      resultPanel.append(details);
+    }
     resultPanel.hidden = false;
     await Promise.all([loadAccounts(), loadHistory()]);
   } catch (error) {
@@ -219,7 +359,14 @@ async function loadHistory() {
   byId("refresh-history").disabled = true;
   history.setAttribute("aria-busy", "true");
   try {
-    const runs = await api("/api/runs");
+    const [runs, scheduled, today] = await Promise.all([
+      api("/api/runs"),
+      platformUser ? api("/api/personal/scheduled-today") : Promise.resolve({}),
+      platformUser ? api("/api/runs?today=true") : Promise.resolve([]),
+    ]);
+    todayRuns = today;
+    scheduledToday = scheduled;
+    renderToday();
     history.replaceChildren();
     if (!runs.length) history.append(empty("暂无运行记录"));
     for (const run of runs) {
@@ -228,7 +375,8 @@ async function loadHistory() {
       const time = node("time", dateFormat.format(new Date(run.started_at)), "muted");
       time.dateTime = run.started_at;
       body.append(stateLabel(run.status), document.createTextNode(" · "), time);
-      body.append(node("p", run.summary || (run.task_id === "mihoyo.game_checkin" ? "米游社游戏签到" : run.task_id)));
+      const task = catalog.flatMap(module => module.tasks).find(task => task.task_id === run.task_id);
+      body.append(node("p", run.status === "failed" ? run.summary || task?.name : task?.name || run.task_id));
       row.append(body, button("查看详情", () => showRun(run.run_id)));
       history.append(row);
     }
@@ -241,8 +389,8 @@ async function loadHistory() {
   }
 }
 
-function cancelQr(sessionId) {
-  if (sessionId) void api(`${qrUrl}/${encodeURIComponent(sessionId)}/cancel`, "POST").catch(() => {});
+function cancelQr(qr) {
+  if (qr.id) void api(`${qrUrl(qr.module)}/${encodeURIComponent(qr.id)}/cancel`, "POST").catch(() => {});
 }
 
 function clearQr() {
@@ -250,7 +398,7 @@ function clearQr() {
   if (qr) {
     login.qr = null;
     clearTimeout(qr.timer);
-    cancelQr(qr.id);
+    cancelQr(qr);
   }
   qrImage.hidden = true;
   qrImage.removeAttribute("src");
@@ -267,19 +415,27 @@ function setMode(mode) {
   cookieInput.value = "";
   const qrMode = mode === "qr";
   byId("qr-panel").hidden = !qrMode;
-  byId("cookie-panel").hidden = qrMode;
+  byId("cookie-panel").hidden = mode !== "cookie";
+  byId("password-panel").hidden = mode !== "password";
   byId("qr-mode").setAttribute("aria-pressed", String(qrMode));
   byId("cookie-mode").setAttribute("aria-pressed", String(!qrMode));
   notice(loginStatus, "");
 }
 
 function openLogin(credential = null) {
-  login = { credential, qr: null, saving: false };
-  byId("login-title").textContent = credential ? `更新登录 · ${credential.name}` : "添加米游社账号";
+  const module = activeModule();
+  if (!module) return;
+  login = { credential, module, qr: null, saving: false };
+  byId("login-title").textContent = credential ? `更新登录 · ${credential.name}` : `绑定${module.display_name}账号`;
   byId("account-name").value = "";
   byId("account-name").hidden = Boolean(credential);
   byId("name-field").hidden = Boolean(credential);
-  setMode("qr");
+  byId("password-panel").reset();
+  const mode = credential?.credential_type === "password" || !module.credential_types.includes("manual_cookie")
+    ? "password" : module.qr_login ? "qr" : "cookie";
+  byId("qr-mode").hidden = mode === "password" || !module.qr_login;
+  byId("cookie-mode").hidden = mode === "password";
+  setMode(mode);
   loginDialog.showModal();
 }
 
@@ -287,13 +443,14 @@ function closeLogin() {
   if (!login || login.saving) return;
   clearQr();
   cookieInput.value = "";
+  byId("password-panel").reset();
   login = null;
   loginDialog.close();
 }
 
 async function pollQr(qr) {
   try {
-    const result = await api(`${qrUrl}/${encodeURIComponent(qr.id)}`, "POST");
+    const result = await api(`${qrUrl(qr.module)}/${encodeURIComponent(qr.id)}`, "POST");
     if (login?.qr !== qr) {
       if (result.credential_id) await loadAccounts();
       return;
@@ -316,18 +473,18 @@ async function pollQr(qr) {
 
 async function generateQr() {
   clearQr();
-  const qr = { id: "", timer: null };
+  const qr = { id: "", timer: null, module: login.module.module_id };
   login.qr = qr;
   byId("account-name").disabled = true;
   byId("make-qr").disabled = true;
   notice(loginStatus, "正在生成登录二维码…");
   try {
-    const result = await api(`${qrUrl}/start`, "POST", {
+    const result = await api(`${qrUrl(qr.module)}/start`, "POST", {
       name: byId("account-name").value.trim(), credential_id: login.credential?.credential_id || "",
     });
     qr.id = result.session_id;
     if (login?.qr !== qr) {
-      cancelQr(qr.id);
+      cancelQr(qr);
       return;
     }
     qrImage.src = `data:image/png;base64,${result.qr_png_base64}`;
@@ -345,20 +502,27 @@ async function generateQr() {
   }
 }
 
-async function saveCookie(event) {
+async function saveBinding(event) {
   event.preventDefault();
   if (login.saving) return;
   const id = login.credential?.credential_id;
+  const credentialUrl = `${moduleUrl(login.module.module_id)}/credentials`;
   const route = id ? `${credentialUrl}/${encodeURIComponent(id)}` : credentialUrl;
-  const controls = ["save-cookie", "close-login", "qr-mode", "cookie-mode", "account-name", "cookie-value"];
+  const controls = ["save-cookie", "save-password", "close-login", "qr-mode", "cookie-mode", "account-name",
+    "cookie-value", "site-email", "site-password"];
+  const data = { name: byId("account-name").value.trim() };
+  if (event.currentTarget.id === "password-panel") {
+    data.email = byId("site-email").value;
+    data.password = byId("site-password").value;
+  } else {
+    data.cookie = cookieInput.value;
+  }
   login.saving = true;
   controls.forEach((key) => { byId(key).disabled = true; });
   notice(loginStatus, "正在保存登录…");
   let result;
   try {
-    result = await api(route, id ? "PUT" : "POST", {
-      name: byId("account-name").value.trim() || "米游社账号", cookie: cookieInput.value,
-    });
+    result = await api(route, id ? "PUT" : "POST", data);
   } catch (error) {
     notice(loginStatus, error.message, true);
   } finally {
@@ -378,14 +542,20 @@ byId("close-login").addEventListener("click", closeLogin);
 byId("qr-mode").addEventListener("click", () => setMode("qr"));
 byId("cookie-mode").addEventListener("click", () => setMode("cookie"));
 byId("make-qr").addEventListener("click", generateQr);
-byId("cookie-panel").addEventListener("submit", saveCookie);
+byId("cookie-panel").addEventListener("submit", saveBinding);
+byId("password-panel").addEventListener("submit", saveBinding);
 loginDialog.addEventListener("cancel", (event) => { event.preventDefault(); closeLogin(); });
 
 let platformUser = null;
 let registration = false;
+let resetCode = "";
 const inviteStatuses = { pending: "待使用", used: "已使用", expired: "已过期", revoked: "已撤销" };
 
 function setAuthMode(register) {
+  resetCode = "";
+  byId("platform-name").required = true;
+  byId("platform-name").hidden = false;
+  byId("platform-name-label").hidden = false;
   registration = register;
   byId("auth-title").textContent = register ? "接受邀请" : "登录签到台";
   byId("auth-submit").textContent = register ? "注册并登录" : "登录";
@@ -399,47 +569,69 @@ function setAuthMode(register) {
   notice(byId("auth-status"), "");
 }
 
-function showWorkspace() {
+function acceptAuthLink() {
+  const parameters = new URLSearchParams(location.hash.slice(1));
+  const code = parameters.get("invite");
+  const reset = parameters.get("reset");
+  if (!code && !reset) return false;
+  window.history.replaceState(null, "", location.pathname);
+  setAuthMode(Boolean(code));
+  byId("invite-code").value = code || "";
+  byId("platform-auth").hidden = false;
+  byId("workspace").hidden = true;
+  byId("workspace-nav").hidden = true;
+  byId("admin").hidden = true;
+  if (byId("admin-dialog").open) byId("admin-dialog").close();
+  if (reset) {
+    resetCode = reset;
+    byId("auth-title").textContent = "重置密码";
+    byId("auth-submit").textContent = "保存新密码";
+    byId("auth-switch").textContent = "返回登录";
+    byId("platform-name").required = false;
+    byId("platform-name").hidden = true;
+    byId("platform-name-label").hidden = true;
+    byId("password-hint").hidden = false;
+    byId("platform-password").minLength = 12;
+    byId("platform-password").autocomplete = "new-password";
+  }
+  return true;
+}
+
+async function showWorkspace() {
   const admin = platformUser?.role === "admin";
   const viewingAdmin = admin && location.hash === "#admin";
   byId("platform-auth").hidden = true;
   byId("workspace").hidden = viewingAdmin;
   byId("workspace-nav").hidden = false;
   byId("sign-out").hidden = !platformUser;
+  byId("notification-settings").hidden = !platformUser;
   byId("admin-link").hidden = !admin;
   byId("admin").hidden = !viewingAdmin;
-  if (viewingAdmin) {
-    void refreshAdmin();
-    return;
+  try {
+    await loadCatalog();
+    if (viewingAdmin) {
+      await refreshAdmin();
+    } else {
+      await Promise.all([loadAccounts(), loadHistory()]);
+    }
+  } catch (error) {
+    notice(byId(viewingAdmin ? "admin-status" : "account-status"), error.message, true);
   }
-  loadAccounts().catch(error => {
-    byId("account-count").textContent = "账号读取失败";
-    notice(byId("account-status"), error.message, true);
-  });
-  void loadHistory();
-}
-
-function clearInviteLink() {
-  const parameters = new URLSearchParams(location.hash.slice(1));
-  const code = parameters.get("invite");
-  if (code) window.history.replaceState(null, "", location.pathname);
-  return code;
 }
 
 async function initializePlatform() {
-  const code = clearInviteLink();
   try {
     const mode = await api("/api/platform");
+    schedulerEnabled = mode.scheduler_enabled;
     if (mode.login_required) {
       try {
         platformUser = await api("/api/auth/me");
       } catch (error) {
         if (error.status !== 401) throw error;
         byId("platform-auth").hidden = false;
-        setAuthMode(Boolean(code));
-        byId("invite-code").value = code || "";
-        return;
+        setAuthMode(false);
       }
+      if (acceptAuthLink() || !platformUser) return;
     }
     showWorkspace();
   } catch (error) {
@@ -473,7 +665,45 @@ async function inspectPlatformUser(id) {
       [account.metadata.game_name, account.metadata.region_name, account.external_uid].filter(Boolean).join(" · ")));
     const runs = data.runs.map(run => adminRow(run.task_id,
       [dateFormat.format(new Date(run.started_at)), statusLabels[run.status], run.summary].filter(Boolean).join(" · ")));
-    adminDialog(data.user.username, node("p", data.user.id, "muted"),
+    const reset = button("生成密码重置链接", async () => {
+      reset.disabled = true;
+      try {
+        const result = await api(`/api/admin/users/${encodeURIComponent(id)}/reset`, "POST");
+        const link = new URL(location.pathname, location.origin);
+        link.hash = "reset=" + encodeURIComponent(result.code);
+        adminDialog("重置密码", node("p", "链接有效期为 24 小时，由用户本人设置新密码。", "muted"),
+          copyField("reset-link", "重置链接", link.href));
+      } catch (error) {
+        adminDialog("重置密码", node("p", error.message, "status failed"));
+      } finally {
+        reset.disabled = false;
+      }
+    });
+    const access = button(data.user.enabled ? "暂停平台访问" : "恢复平台访问", () => {
+      const enabled = !data.user.enabled;
+      const title = enabled ? "恢复平台访问" : "暂停平台访问";
+      const confirm = button(title, async () => {
+        confirm.disabled = true;
+        try {
+          await api("/api/admin/users/" + encodeURIComponent(id) + "/access", "PUT", { enabled });
+          await Promise.all([refreshAdmin(), inspectPlatformUser(id)]);
+        } catch (error) {
+          notice(feedback, error.message, true);
+        } finally {
+          confirm.disabled = false;
+        }
+      });
+      const feedback = node("p", "", "notice");
+      feedback.setAttribute("role", "status");
+      adminDialog(title, node("p", enabled
+        ? "该用户可以重新登录，定时任务也会按原有设置继续运行。"
+        : "该用户会退出登录，后续定时任务将暂停。", "muted"),
+      confirm, feedback, button("返回", () => inspectPlatformUser(id)));
+    });
+    const actions = node("div", "", "actions");
+    actions.append(reset, access);
+    adminDialog(data.user.username, node("p", data.user.id + " · " + (data.user.enabled ? "可访问" : "已暂停"), "muted"),
+      ...(data.user.role === "user" ? [actions] : []),
       node("h3", "绑定账号"), ...(bindings.length ? bindings : [node("p", "暂无绑定", "muted")]),
       ...roles, node("h3", "最近运行"), ...(runs.length ? runs : [node("p", "暂无运行记录", "muted")]));
   } catch (error) {
@@ -486,7 +716,7 @@ async function refreshAdmin() {
     const query = encodeURIComponent(byId("user-query").value);
     const [users, invites] = await Promise.all([api(`/api/admin/users?q=${query}`), api("/api/admin/invites")]);
     byId("admin-users").replaceChildren(...users.map(user => adminRow(user.username,
-      `${user.binding_count} 个绑定 · ${user.id}`, button("查看资料", () => inspectPlatformUser(user.id)))));
+      `${user.binding_count} 个绑定 · ${user.enabled ? "可访问" : "已暂停"}`, button("查看资料", () => inspectPlatformUser(user.id)))));
     if (!users.length) byId("admin-users").append(node("p", "没有找到匹配的用户", "muted"));
     byId("admin-invites").replaceChildren(...invites.map(invite => adminRow(
       inviteStatuses[invite.status], invite.used_by || dateFormat.format(new Date(invite.expires_at * 1000)),
@@ -499,8 +729,133 @@ async function refreshAdmin() {
         }
       }) : null)));
     if (!invites.length) byId("admin-invites").append(node("p", "暂无邀请", "muted"));
+    renderSchedules();
   } catch (error) {
     notice(byId("admin-status"), error.message, true);
+  }
+}
+
+function settingForm(fields, save, onSave) {
+  const form = node("form", "", "form-fields");
+  const feedback = node("p", "", "notice");
+  feedback.setAttribute("role", "status");
+  const submit = node("button", save, "primary");
+  submit.type = "submit";
+  form.append(...fields, feedback, submit);
+  form.addEventListener("submit", async event => {
+    event.preventDefault();
+    submit.disabled = true;
+    try {
+      await onSave(feedback);
+    } catch (error) {
+      notice(feedback, error.message, true);
+    } finally {
+      submit.disabled = false;
+    }
+  });
+  return form;
+}
+
+function settingField(label, control) {
+  const field = node("label");
+  field.append(document.createTextNode(label), control);
+  return field;
+}
+
+function renderSchedules() {
+  const list = byId("schedule-list");
+  list.replaceChildren();
+  const labels = { all: "向受邀用户开放", admin: "仅管理员", paused: "暂停模块" };
+  for (const module of catalog) {
+    list.append(adminRow(module.display_name, labels[module.audience], button("开放范围", () => {
+      const picker = node("select");
+      picker.replaceChildren(...Object.entries(labels).map(([key, name]) => new Option(name, key)));
+      picker.value = module.audience;
+      adminDialog(module.display_name, settingForm([settingField("开放范围", picker)], "保存", async () => {
+        await api(`/api/admin/modules/${encodeURIComponent(module.module_id)}`, "PUT", { audience: picker.value });
+        await loadCatalog();
+        renderSchedules();
+        byId("admin-dialog").close();
+      }));
+    })));
+    for (const task of module.tasks) {
+      const detail = task.scheduled && module.audience !== "paused" ? `每日 ${task.time}` : `${task.time} · 已暂停`;
+      list.append(adminRow(task.name, detail, button("设置时间", () => {
+        const clock = node("input");
+        clock.type = "time";
+        clock.required = true;
+        clock.value = task.time;
+        const enabled = node("input");
+        enabled.type = "checkbox";
+        enabled.checked = task.scheduled;
+        const fields = [settingField("北京时间", clock), settingField("启用定时执行", enabled)];
+        adminDialog(task.name, settingForm(fields, "保存调度", async () => {
+          await api(`/api/admin/schedules/${encodeURIComponent(task.task_id)}`, "PUT",
+            { time: clock.value, enabled: enabled.checked });
+          await loadCatalog();
+          renderSchedules();
+          byId("admin-dialog").close();
+        }));
+      })));
+    }
+  }
+}
+
+async function showNotificationSettings() {
+  const status = byId("platform-status");
+  try {
+    const config = await api("/api/personal/notification");
+    const token = node("input");
+    token.type = "password";
+    token.maxLength = 256;
+    token.autocomplete = "new-password";
+    token.placeholder = config.configured ? "已绑定，留空保留现有码" : "粘贴你的个人推送码";
+    const mode = node("select");
+    mode.replaceChildren(new Option("仅失败时推送", "failure"), new Option("每次都推送", "always"), new Option("关闭推送", "off"));
+    mode.value = config.mode;
+    const help = node("a", "打开 PushPlus 个人中心");
+    help.href = "https://www.pushplus.plus/uc-account.html";
+    help.target = "_blank";
+    help.rel = "noopener noreferrer";
+    const feedback = node("p", "", "notice");
+    feedback.setAttribute("role", "status");
+    const fields = [settingField("PushPlus 推送码", token), help, settingField("发送条件", mode)];
+    const form = settingForm(fields, "保存设置", async message => {
+      const saved = await api("/api/personal/notification", "PUT", { mode: mode.value, token: token.value || null });
+      token.value = "";
+      token.placeholder = saved.configured ? "已绑定，留空保留现有码" : "粘贴你的个人推送码";
+      test.disabled = !saved.configured;
+      remove.disabled = !saved.configured;
+      notice(message, "已保存");
+    });
+    const test = button("发送测试", async () => {
+      test.disabled = true;
+      try {
+        const result = await api("/api/personal/notification/test", "POST");
+        notice(feedback, result.message);
+      } catch (error) {
+        notice(feedback, error.message, true);
+      } finally {
+        test.disabled = false;
+      }
+    }, !config.configured);
+    const remove = button("解除绑定", async () => {
+      try {
+        await api("/api/personal/notification", "DELETE");
+        token.value = "";
+        token.placeholder = "粘贴你的个人推送码";
+        test.disabled = true;
+        remove.disabled = true;
+        notice(feedback, "已解除绑定");
+      } catch (error) {
+        notice(feedback, error.message, true);
+      }
+    }, !config.configured);
+    const actions = node("div", "", "actions");
+    actions.append(test, remove);
+    adminDialog("微信通知", form, actions, feedback);
+  } catch (error) {
+    notice(status, error.message, true);
   }
 }
 
@@ -532,6 +887,12 @@ byId("platform-login").addEventListener("submit", async event => {
   if (registration) data.code = byId("invite-code").value;
   byId("auth-submit").disabled = true;
   try {
+    if (resetCode) {
+      await api("/api/auth/reset", "POST", { code: resetCode, password: password.value });
+      setAuthMode(false);
+      notice(byId("auth-status"), "密码已更新，请登录。");
+      return;
+    }
     platformUser = await api(registration ? "/api/auth/register" : "/api/auth/login", "POST", data);
     byId("platform-login").reset();
     showWorkspace();
@@ -542,7 +903,10 @@ byId("platform-login").addEventListener("submit", async event => {
     byId("auth-submit").disabled = false;
   }
 });
-byId("auth-switch").addEventListener("click", () => setAuthMode(!registration));
+byId("auth-switch").addEventListener("click", () => setAuthMode(!resetCode && !registration));
+byId("module-select").addEventListener("change", () => chooseTasks());
+byId("task-select").addEventListener("change", renderAccounts);
+byId("notification-settings").addEventListener("click", showNotificationSettings);
 byId("sign-out").addEventListener("click", async () => {
   try {
     await api("/api/auth/logout", "POST");
@@ -573,14 +937,7 @@ byId("create-invite").addEventListener("click", async () => {
 });
 byId("admin-dialog").addEventListener("close", () => byId("admin-dialog-body").replaceChildren());
 window.addEventListener("hashchange", () => {
-  if (platformUser) {
-    showWorkspace();
-  } else if (!byId("platform-auth").hidden) {
-    const code = clearInviteLink();
-    if (code) {
-      setAuthMode(true);
-      byId("invite-code").value = code;
-    }
-  }
+  if (acceptAuthLink()) return;
+  if (platformUser) showWorkspace();
 });
 void initializePlatform();

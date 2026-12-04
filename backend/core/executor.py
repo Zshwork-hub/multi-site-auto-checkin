@@ -130,7 +130,7 @@ class TaskExecutor:
                 run_id, result = self.execute_account(task_id, account, credential)
                 run_ids.append(run_id)
                 items.extend(result.items)
-                if result.status != "success":
+                if result.status == "failed":
                     failures.append(f"{account.name}：{result.message}")
             except Exception as exc:
                 failures.append(f"{account.name}：执行签到时发生异常")
@@ -140,5 +140,7 @@ class TaskExecutor:
             return ExecutionReport(task_id, "failed", "；".join(failures), tuple(run_ids), tuple(items))
         if not targets:
             return ExecutionReport(task_id, "skipped", "没有发现可执行账号", tuple(run_ids), tuple(items))
+        if items and all(item.status == "skipped" for item in items):
+            return ExecutionReport(task_id, "skipped", "本次未执行签到或领取", tuple(run_ids), tuple(items))
         account_unit = module.get_manifest().account_unit
         return ExecutionReport(task_id, "success", f"已处理 {len(targets)} 个{account_unit}", tuple(run_ids), tuple(items))

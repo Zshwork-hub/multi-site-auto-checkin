@@ -18,6 +18,7 @@ class ModuleManifest:
     version: str = "0.1.0"
     credential_types: tuple[str, ...] = ("manual_cookie",)
     account_unit: str = "账号"
+    default_audience: str = "all"
 
 
 @dataclass(frozen=True)
@@ -27,6 +28,8 @@ class TaskDefinition:
     name: str
     description: str
     default_enabled: bool = True
+    daily_time: str = "07:15"
+    catchup_minutes: int = 120
 
 
 @dataclass(frozen=True)
@@ -64,3 +67,4 @@ class RunRecord:
     started_at: datetime
     finished_at: datetime | None = None
     summary: str = ""
+    credential_id: str = ""

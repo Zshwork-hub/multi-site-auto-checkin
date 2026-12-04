@@ -29,3 +29,14 @@ def notify_run(report: ExecutionReport) -> None:
     pushed, _ = push_message("\n".join(lines), title=title)
     if not pushed:
         LOGGER.warning("PushPlus 发送失败，请检查本机推送配置")
+
+
+def notify_personal(settings, user_id, task_name, report):
+    mode, encrypted = settings.notification(user_id)
+    if not encrypted or mode == "off" or (mode == "failure" and report.status != "failed"):
+        return
+    status = STATUS_LABELS.get(report.status, report.status)
+    content = "打开签到台查看失败原因和处理方式。" if report.status == "failed" else "打开签到台查看结果。"
+    pushed, _ = push_message(content, title=f"{task_name} · {status}", token=settings.notification_token(encrypted))
+    if not pushed:
+        LOGGER.warning("PushPlus 未接受本次个人通知")

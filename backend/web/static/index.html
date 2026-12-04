@@ -14,6 +14,7 @@
       <nav id="workspace-nav" aria-label="页面导航" hidden>
         <a href="#accounts">账号</a>
         <a href="#history">运行记录</a>
+        <button id="notification-settings" type="button" hidden>通知设置</button>
         <a href="#admin" id="admin-link" hidden>管理台</a>
         <button id="sign-out" type="button" hidden>退出登录</button>
       </nav>
@@ -24,7 +25,7 @@
     <section id="platform-auth" class="panel auth-panel" hidden>
       <h1 id="auth-title">登录签到台</h1>
       <form id="platform-login">
-        <label for="platform-name">用户名</label>
+        <label id="platform-name-label" for="platform-name">用户名</label>
         <input id="platform-name" autocomplete="username" required maxlength="40">
         <label for="platform-password">密码</label>
         <input id="platform-password" type="password" autocomplete="current-password" required maxlength="128">
@@ -40,6 +41,10 @@
     </section>
     <p class="notice" id="platform-status" role="status">正在加载签到台…</p>
     <div id="workspace" hidden>
+    <section id="today" class="panel empty" hidden>
+      <h1>今日签到</h1>
+      <div id="today-tasks"></div>
+    </section>
     <section id="accounts" aria-labelledby="accounts-title">
       <div class="section-heading">
         <div>
@@ -47,6 +52,8 @@
           <p id="account-count" class="muted">正在读取账号…</p>
         </div>
         <div class="actions">
+          <select id="module-select" aria-label="签到模块" hidden></select>
+          <select id="task-select" aria-label="签到任务" hidden></select>
           <button id="run-all" type="button" disabled>全部签到</button>
           <button id="add-account" class="primary" type="button">添加米游社账号</button>
         </div>
@@ -88,6 +95,11 @@
           <div id="admin-invites"></div>
         </section>
       </div>
+      <section class="panel empty" id="admin-schedules">
+        <h2>模块与任务调度</h2>
+        <p class="muted">每日计划 · 北京时间</p>
+        <div id="schedule-list"></div>
+      </section>
     </section>
   </main>
 
@@ -110,8 +122,15 @@
     <form id="cookie-panel" hidden>
       <label for="cookie-value">完整 Cookie</label>
       <textarea id="cookie-value" rows="4" maxlength="16400" required autocomplete="off" autocapitalize="off" spellcheck="false"></textarea>
-      <p class="muted">直接粘贴一整行。凭据会加密保存在本机。</p>
+      <p class="muted">直接粘贴一整行。凭据会加密保存。</p>
       <button id="save-cookie" class="primary" type="submit">保存并查找角色</button>
+    </form>
+    <form id="password-panel" hidden>
+      <label for="site-email">站点登录账号</label>
+      <input id="site-email" required maxlength="254" autocomplete="off">
+      <label for="site-password">站点密码</label>
+      <input id="site-password" type="password" required maxlength="256" autocomplete="new-password">
+      <button id="save-password" class="primary" type="submit">保存登录</button>
     </form>
     <p id="login-status" class="notice" role="status"></p>
   </dialog>

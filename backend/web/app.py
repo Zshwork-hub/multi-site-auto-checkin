@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import os
+from contextlib import asynccontextmanager
+from datetime import datetime, timezone
 from pathlib import Path
 from threading import Lock
 from typing import Any, Optional, Union
@@ -18,22 +20,32 @@ from backend.core.executor import TaskExecutor
 from backend.core.plugin import CredentialRejected, PartialDiscovery
 from backend.core.storage import CredentialChanged, SQLitePlatformStore
 from backend.core.users import AuthenticationBusy, UserStore
+from backend.core.daily import DailyTasks, TaskBusy
+from backend.core.settings import BEIJING, PlatformSettings
 from backend.modules.registry import build_registry
 from backend.modules.mihoyo.qr_login import MiHoYoQRLoginService, QRLoginError
-from .auth import owned_store, router as auth_router
+from .auth import current_user, owned_store, router as auth_router
+from .settings import router as settings_router
 
 
 STATIC_DIR = Path(__file__).with_name("static")
 
 
-class CookieInput(BaseModel):
-    name: str = Field(default="米游社账号", max_length=80)
-    cookie: SecretStr
+class BindingInput(BaseModel):
+    name: str = Field(default="", max_length=80)
+    cookie: Optional[SecretStr] = Field(default=None, max_length=16400)
+    email: str = Field(default="", max_length=254)
+    password: Optional[SecretStr] = Field(default=None, max_length=256)
 
 
 class QRLoginInput(BaseModel):
     name: str = Field(default="", max_length=80)
     credential_id: str = Field(default="", max_length=64)
+
+
+class BindingSettings(BaseModel):
+    name: str = Field(min_length=1, max_length=80)
+    enabled: bool
 
 
 def create_app(
@@ -43,7 +55,6 @@ def create_app(
     *,
     multiuser: bool | None = None,
 ) -> FastAPI:
-    app = FastAPI(title="个人签到平台", version="0.1.0")
     services = dict(qr_services or {})
     if store is None and executor is not None:
         store = executor.store
@@ -64,9 +75,33 @@ def create_app(
         raise RuntimeError("请先运行 python -m backend.init_admin 初始化平台管理员")
     if not multiuser and users is not None and users.initialized():
         raise RuntimeError("此数据库已启用用户登录，请设置 PLATFORM_MULTIUSER=1")
+    public_host = os.getenv("PLATFORM_PUBLIC_HOST", "").strip()
+    if public_host and not multiuser:
+        raise RuntimeError("公网部署需要多人模式")
+    settings = PlatformSettings(store, executor.registry) if multiuser and executor else None
+    daily = DailyTasks(users, settings) if settings is not None else None
+
+    @asynccontextmanager
+    async def lifespan(_app):
+        if daily:
+            settings.mark_interrupted()
+            if os.getenv("PLATFORM_SCHEDULER") == "1":
+                daily.start()
+        try:
+            yield
+        finally:
+            if daily:
+                daily.shutdown()
+
+    app = FastAPI(title="个人签到平台", version="0.1.0", lifespan=lifespan,
+                  docs_url=None if public_host else "/docs", redoc_url=None if public_host else "/redoc",
+                  openapi_url=None if public_host else "/openapi.json")
     app.state.users = users
+    app.state.settings = settings
+    app.state.qr_modules = frozenset(services)
     if multiuser:
         app.include_router(auth_router)
+        app.include_router(settings_router)
     qr_lock = Lock()
     execution_lock = Lock()
 
@@ -75,6 +110,8 @@ def create_app(
     @app.middleware("http")
     async def protect_local_api(request: Request, call_next):
         is_api = request.url.path.startswith("/api/")
+        if public_host and request.url.scheme != "https" and request.url.path != "/health":
+            return JSONResponse({"detail": "请使用 HTTPS 地址"}, status_code=400)
         if is_api:
             origin = request.headers.get("origin")
             expected_origin = f"{request.url.scheme}://{request.url.netloc}"
@@ -87,7 +124,7 @@ def create_app(
             response.headers["Cache-Control"] = "no-store"
         return response
 
-    app.add_middleware(TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1"])
+    app.add_middleware(TrustedHostMiddleware, allowed_hosts=[public_host] if public_host else ["localhost", "127.0.0.1"])
 
     @app.exception_handler(RequestValidationError)
     async def invalid_request(_request: Request, _error: RequestValidationError):
@@ -110,14 +147,15 @@ def create_app(
         return store
 
     storage_dependency = Depends(owned_store if multiuser else local_store)
+    viewer_dependency = Depends(current_user if multiuser else lambda: None)
 
     def scoped_executor(current: SQLitePlatformStore) -> TaskExecutor:
         if executor is None:
             raise HTTPException(status_code=503, detail="执行器未初始化")
         return executor if current is store else TaskExecutor(current, executor.registry)
 
-    def validated_cookie(payload: CookieInput) -> str:
-        cookie = payload.cookie.get_secret_value().strip().removeprefix("Cookie:").strip()
+    def validated_cookie(payload: BindingInput) -> str:
+        cookie = payload.cookie.get_secret_value().strip().removeprefix("Cookie:").strip() if payload.cookie else ""
         if (
             not cookie or "=" not in cookie or len(cookie) > 16384
             or any(not 32 <= ord(character) <= 126 for character in cookie)
@@ -125,13 +163,43 @@ def create_app(
             raise HTTPException(status_code=422, detail="请粘贴完整的单行 Cookie")
         return cookie
 
+    def available_module(module_id, user):
+        if executor is None:
+            raise HTTPException(503, "执行器未初始化")
+        try:
+            if settings:
+                return settings.module_for(user, module_id)
+            manifest = executor.registry.get(module_id).get_manifest()
+            return {"credential_types": manifest.credential_types, "display_name": manifest.display_name}
+        except KeyError:
+            raise HTTPException(404, "该签到模块暂未开放") from None
+
+    def save_binding(current, module_id, payload, user, credential_id=None):
+        module = available_module(module_id, user)
+        name = payload.name.strip() or module["display_name"] + "账号"
+        if payload.password is not None:
+            if "password" not in module["credential_types"] or not payload.email.strip() or not payload.password.get_secret_value():
+                raise HTTPException(422, "请填写站点账号和密码")
+            args = (module_id, payload.email, payload.password.get_secret_value())
+            if credential_id:
+                current.replace_password(credential_id, *args)
+                return credential_id
+            return current.save_password(module_id, name, *args[1:])
+        if "manual_cookie" not in module["credential_types"]:
+            raise HTTPException(422, "此站点需要账号密码登录")
+        cookie = validated_cookie(payload)
+        if credential_id:
+            current.replace_cookie(credential_id, module_id, cookie)
+            return credential_id
+        return current.save_manual_cookie(module_id, name, cookie)
+
     @app.get("/health")
     def health() -> dict[str, str]:
         return {"status": "ok"}
 
     @app.get("/api/platform")
     def platform_mode() -> dict[str, bool]:
-        return {"login_required": multiuser}
+        return {"login_required": multiuser, "scheduler_enabled": bool(daily and daily.scheduler.running)}
 
     @app.get("/api/modules")
     def list_modules() -> list[dict[str, Any]]:
@@ -143,6 +211,8 @@ def create_app(
                 "display_name": manifest.display_name,
                 "version": manifest.version,
                 "credential_types": list(manifest.credential_types),
+                "account_unit": manifest.account_unit,
+                "qr_login": manifest.module_id in services,
             }
             for manifest in executor.registry.list_manifests()
         ]
@@ -180,32 +250,49 @@ def create_app(
         ]
 
     @app.get("/api/credentials")
-    def list_credentials(current=storage_dependency) -> list[dict[str, str]]:
-        return current.list_credentials()
+    def list_credentials(current=storage_dependency) -> list[dict[str, Any]]:
+        return current.list_credentials(include_paused=True)
 
-    @app.post("/api/modules/mihoyo/credentials", status_code=201)
-    def add_cookie(payload: CookieInput, current=storage_dependency) -> dict[str, str]:
-        with execution_lock:
-            credential_id = current.save_manual_cookie(
-                "mihoyo", payload.name.strip() or "米游社账号", validated_cookie(payload)
-            )
+    @app.patch("/api/credentials/{credential_id}")
+    def configure_binding(credential_id: str, payload: BindingSettings, current=storage_dependency):
+        name = payload.name.strip()
+        if not name:
+            raise HTTPException(422, "请填写账号备注")
+        if not current.update_binding(credential_id, name, payload.enabled):
+            raise HTTPException(404, "找不到该账号")
+        return {"status": "ok"}
+
+    @app.delete("/api/credentials/{credential_id}")
+    def unbind(credential_id: str, current=storage_dependency):
+        if not current.remove_credential(credential_id):
+            raise HTTPException(404, "找不到该账号")
+        return {"status": "ok"}
+
+    @app.post("/api/modules/{module_id}/credentials", status_code=201)
+    def add_cookie(module_id: str, payload: BindingInput, current=storage_dependency, user=viewer_dependency) -> dict[str, str]:
+        credential_id = save_binding(current, module_id, payload, user)
         return {"credential_id": credential_id}
 
-    @app.put("/api/modules/mihoyo/credentials/{credential_id}")
-    def update_cookie(credential_id: str, payload: CookieInput, current=storage_dependency) -> dict[str, str]:
+    @app.put("/api/modules/{module_id}/credentials/{credential_id}")
+    def update_cookie(module_id: str, credential_id: str, payload: BindingInput, current=storage_dependency,
+                      user=viewer_dependency) -> dict[str, str]:
         try:
-            with execution_lock:
-                current.replace_cookie(credential_id, "mihoyo", validated_cookie(payload))
+            save_binding(current, module_id, payload, user, credential_id)
         except KeyError as exc:
-            raise HTTPException(status_code=404, detail="找不到可更新的米游社账号") from exc
+            raise HTTPException(status_code=404, detail="找不到可更新的账号") from exc
         return {"credential_id": credential_id}
 
     @app.post("/api/credentials/{credential_id}/sync")
-    def sync_roles(credential_id: str, current=storage_dependency) -> dict[str, Union[int, str]]:
+    def sync_roles(credential_id: str, current=storage_dependency, user=viewer_dependency) -> dict[str, Union[int, str]]:
         runner = scoped_executor(current)
         try:
-            with execution_lock:
-                profiles = runner.sync_credential_accounts(credential_id)
+            binding = next((row for row in current.list_credentials() if row["credential_id"] == credential_id), None)
+            if binding is None:
+                raise KeyError(credential_id)
+            available_module(binding["module_id"], user)
+            profiles = runner.sync_credential_accounts(credential_id)
+        except HTTPException:
+            raise
         except KeyError as exc:
             raise HTTPException(status_code=404, detail="找不到该账号") from exc
         except CredentialRejected as exc:
@@ -219,16 +306,23 @@ def create_app(
         return {"role_count": len(profiles)}
 
     @app.post("/api/tasks/{task_id:path}/run")
-    def run_task(task_id: str, credential_id: Optional[str] = None, current=storage_dependency) -> dict[str, Any]:
+    def run_task(task_id: str, credential_id: Optional[str] = None, current=storage_dependency,
+                 user=viewer_dependency) -> dict[str, Any]:
         runner = scoped_executor(current)
-        if not execution_lock.acquire(blocking=False):
-            raise HTTPException(status_code=409, detail="已有签到任务正在运行")
         try:
-            report = runner.execute_task(task_id, credential_id=credential_id)
+            if daily:
+                report = daily.run(user, task_id, credential_id)
+            else:
+                if not execution_lock.acquire(blocking=False):
+                    raise TaskBusy
+                try:
+                    report = runner.execute_task(task_id, credential_id=credential_id)
+                finally:
+                    execution_lock.release()
+        except TaskBusy:
+            raise HTTPException(409, "该任务正在运行，请稍后查看记录") from None
         except (KeyError, ValueError) as exc:
             raise HTTPException(status_code=400, detail="找不到该签到任务或账号") from exc
-        finally:
-            execution_lock.release()
         return {
             "task_id": report.task_id,
             "status": report.status,
@@ -247,18 +341,20 @@ def create_app(
         }
 
     @app.get("/api/runs")
-    def list_runs(limit: int = 50, current=storage_dependency) -> list[dict[str, Any]]:
+    def list_runs(limit: int = 50, today: bool = False, current=storage_dependency) -> list[dict[str, Any]]:
+        start = datetime.now(BEIJING).replace(hour=0, minute=0, second=0, microsecond=0)
         return [
             {
                 "run_id": run.run_id,
                 "task_id": run.task_id,
                 "account_id": run.account_id,
+                "credential_id": run.credential_id,
                 "status": run.status,
                 "started_at": run.started_at.isoformat(),
                 "finished_at": run.finished_at.isoformat() if run.finished_at else None,
                 "summary": run.summary,
             }
-            for run in current.list_runs(limit)
+            for run in current.list_runs(limit, since=start.astimezone(timezone.utc).isoformat() if today else None)
         ]
 
     @app.get("/api/runs/{run_id}")
@@ -279,10 +375,12 @@ def create_app(
         }
 
     @app.post("/api/modules/{module_id}/qr/start")
-    def start_qr(module_id: str, payload: Optional[QRLoginInput] = None, current=storage_dependency) -> dict[str, str]:
+    def start_qr(module_id: str, payload: Optional[QRLoginInput] = None, current=storage_dependency,
+                 user=viewer_dependency) -> dict[str, str]:
         service = services.get(module_id)
         if service is None:
             raise HTTPException(status_code=404, detail="模块不支持二维码登录")
+        available_module(module_id, user)
         if payload and payload.credential_id and not any(
             row["credential_id"] == payload.credential_id
             for row in current.list_credentials(module_id)
@@ -302,10 +400,11 @@ def create_app(
         }
 
     @app.post("/api/modules/{module_id}/qr/{session_id}")
-    def poll_qr(module_id: str, session_id: str, current=storage_dependency) -> dict[str, str]:
+    def poll_qr(module_id: str, session_id: str, current=storage_dependency, user=viewer_dependency) -> dict[str, str]:
         service = services.get(module_id)
         if service is None:
             raise HTTPException(status_code=404, detail="模块不支持二维码登录")
+        available_module(module_id, user)
         try:
             with execution_lock, qr_lock:
                 result = service.poll(session_id, owner_id=current.owner_id)

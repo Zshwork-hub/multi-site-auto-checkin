@@ -66,7 +66,8 @@ class UserStore:
             db.executescript("""
                 CREATE TABLE IF NOT EXISTS platform_users (
                     id TEXT PRIMARY KEY, username TEXT NOT NULL, username_key TEXT NOT NULL UNIQUE,
-                    role TEXT NOT NULL, salt BLOB NOT NULL, password_hash BLOB NOT NULL
+                    role TEXT NOT NULL, salt BLOB NOT NULL, password_hash BLOB NOT NULL,
+                    enabled INTEGER NOT NULL DEFAULT 1
                 );
                 CREATE TABLE IF NOT EXISTS platform_sessions (
                     token_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES platform_users(id),
@@ -76,7 +77,17 @@ class UserStore:
                     id TEXT PRIMARY KEY, token_hash TEXT NOT NULL UNIQUE, expires_at INTEGER NOT NULL,
                     used_by TEXT REFERENCES platform_users(id), revoked INTEGER NOT NULL DEFAULT 0
                 );
+                CREATE TABLE IF NOT EXISTS auth_attempts (
+                    source TEXT PRIMARY KEY, hits INTEGER NOT NULL, expires_at INTEGER NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS password_resets (
+                    user_id TEXT PRIMARY KEY REFERENCES platform_users(id), token_hash TEXT NOT NULL UNIQUE,
+                    expires_at INTEGER NOT NULL
+                );
             """)
+            db.execute("BEGIN IMMEDIATE")
+            if "enabled" not in {row["name"] for row in db.execute("PRAGMA table_info(platform_users)")}:
+                db.execute("ALTER TABLE platform_users ADD COLUMN enabled INTEGER NOT NULL DEFAULT 1")
 
     def initialized(self) -> bool:
         with self.store._connection() as db:
@@ -115,7 +126,8 @@ class UserStore:
 
     @staticmethod
     def _insert_user(db: sqlite3.Connection, user: User, salt: bytes, password_hash: bytes) -> None:
-        db.execute("INSERT INTO platform_users VALUES (?, ?, ?, ?, ?, ?)",
+        db.execute("INSERT INTO platform_users (id, username, username_key, role, salt, password_hash) "
+                   "VALUES (?, ?, ?, ?, ?, ?)",
                    (user.id, user.username, user.username.casefold(), user.role, salt, password_hash))
 
     def create_invite(self) -> dict:
@@ -174,12 +186,54 @@ class UserStore:
                              (username.strip().casefold(),)).fetchone()
         salt = bytes(16) if row is None else row["salt"]
         actual = _password_hash(password, salt)
-        if row is None or not hmac.compare_digest(actual, row["password_hash"]):
+        if row is None or not row["enabled"] or not hmac.compare_digest(actual, row["password_hash"]):
             return None
         user = User(row["id"], row["username"], row["role"])
         with self.store._connection() as db:
+            db.execute("BEGIN IMMEDIATE")
+            saved = db.execute("SELECT password_hash FROM platform_users WHERE id = ? AND enabled = 1",
+                               (user.id,)).fetchone()
+            if saved is None or not hmac.compare_digest(saved["password_hash"], actual):
+                return None
             token = self._new_session(db, user.id)
         return user, token
+
+    def allow_auth_attempt(self, source: str) -> bool:
+        now = int(time.time())
+        with self.store._connection() as db:
+            db.execute("DELETE FROM auth_attempts WHERE expires_at <= ?", (now,))
+            return db.execute("""
+                INSERT INTO auth_attempts VALUES (?, 1, ?)
+                ON CONFLICT(source) DO UPDATE SET hits = auth_attempts.hits + 1
+                WHERE auth_attempts.hits < 30
+            """, (source, now + 60)).rowcount == 1
+
+    def create_reset(self, user_id: str) -> str:
+        code = secrets.token_urlsafe(24)
+        with self.store._connection() as db:
+            if not db.execute("SELECT 1 FROM platform_users WHERE id = ? AND role = 'user'", (user_id,)).fetchone():
+                raise KeyError(user_id)
+            db.execute("INSERT INTO password_resets VALUES (?, ?, ?) ON CONFLICT(user_id) "
+                       "DO UPDATE SET token_hash=excluded.token_hash, expires_at=excluded.expires_at",
+                       (user_id, _digest(code), int(time.time()) + INVITE_TTL))
+        return code
+
+    def reset_password(self, code: str, password: str) -> None:
+        _validate_password(password)
+        token_hash = _digest(code.strip())
+        salt = secrets.token_bytes(16)
+        password_hash = _password_hash(password, salt)
+        with self.store._connection() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT user_id FROM password_resets WHERE token_hash = ? AND expires_at > ?",
+                             (token_hash, int(time.time()))).fetchone()
+            if row is None:
+                raise ValueError("重置链接已失效，请联系管理员")
+            user_id = row["user_id"]
+            db.execute("UPDATE platform_users SET salt = ?, password_hash = ? WHERE id = ?",
+                       (salt, password_hash, user_id))
+            db.execute("DELETE FROM platform_sessions WHERE user_id = ?", (user_id,))
+            db.execute("DELETE FROM password_resets WHERE user_id = ?", (user_id,))
 
     @staticmethod
     def _new_session(db: sqlite3.Connection, user_id: str) -> str:
@@ -196,7 +250,7 @@ class UserStore:
             row = db.execute("""
                 SELECT u.id, u.username, u.role FROM platform_sessions s
                 JOIN platform_users u ON s.user_id = u.id
-                WHERE s.token_hash = ? AND s.expires_at > ?
+                WHERE s.token_hash = ? AND s.expires_at > ? AND u.enabled = 1
             """, (_digest(token), int(time.time()))).fetchone()
         return User(**dict(row)) if row else None
 
@@ -208,9 +262,27 @@ class UserStore:
         query = query.strip().casefold()
         with self.store._connection() as db:
             rows = db.execute("""
-                SELECT u.id, u.username, u.role, COUNT(c.id) AS binding_count
-                FROM platform_users u LEFT JOIN credentials c ON c.owner_id = u.id AND c.status = 'active'
+                SELECT u.id, u.username, u.role, u.enabled, COUNT(c.id) AS binding_count
+                FROM platform_users u LEFT JOIN credentials c ON c.owner_id = u.id
                 WHERE instr(u.username_key, ?) > 0 OR instr(u.id, ?) > 0
                 GROUP BY u.id ORDER BY u.username_key
             """, (query, query)).fetchall()
         return [dict(row) for row in rows]
+
+    def all_users(self) -> list[User]:
+        with self.store._connection() as db:
+            rows = db.execute("SELECT id, username, role FROM platform_users WHERE enabled = 1 ORDER BY id").fetchall()
+        return [User(**dict(row)) for row in rows]
+
+    def is_enabled(self, user_id: str) -> bool:
+        with self.store._connection() as db:
+            return db.execute("SELECT 1 FROM platform_users WHERE id = ? AND enabled = 1", (user_id,)).fetchone() is not None
+
+    def set_enabled(self, user_id: str, enabled: bool) -> None:
+        with self.store._connection() as db:
+            updated = db.execute("UPDATE platform_users SET enabled = ? WHERE id = ? AND role = 'user'",
+                                 (enabled, user_id)).rowcount
+            if not updated:
+                raise KeyError(user_id)
+            if not enabled:
+                db.execute("DELETE FROM platform_sessions WHERE user_id = ?", (user_id,))

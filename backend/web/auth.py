@@ -20,6 +20,15 @@ class RegistrationForm(LoginForm):
     code: SecretStr = Field(max_length=128)
 
 
+class ResetForm(BaseModel):
+    code: SecretStr = Field(max_length=128)
+    password: SecretStr = Field(max_length=128)
+
+
+class AccessForm(BaseModel):
+    enabled: bool
+
+
 def user_store(request: Request) -> UserStore:
     users = request.app.state.users
     if users is None:
@@ -50,7 +59,12 @@ def set_session(request: Request, response: Response, user: User, token: str) ->
     return user.public()
 
 
-@router.post("/api/auth/login")
+def limit_auth(request: Request, users: UserStore = Depends(user_store)):
+    if not users.allow_auth_attempt(request.client.host if request.client else "unknown"):
+        raise HTTPException(429, "尝试次数过多，请一分钟后重试")
+
+
+@router.post("/api/auth/login", dependencies=[Depends(limit_auth)])
 def login(form: LoginForm, request: Request, response: Response, users: UserStore = Depends(user_store)):
     result = users.login(form.username, form.password.get_secret_value())
     if result is None:
@@ -58,7 +72,7 @@ def login(form: LoginForm, request: Request, response: Response, users: UserStor
     return set_session(request, response, *result)
 
 
-@router.post("/api/auth/register", status_code=201)
+@router.post("/api/auth/register", status_code=201, dependencies=[Depends(limit_auth)])
 def register(form: RegistrationForm, request: Request, response: Response, users: UserStore = Depends(user_store)):
     try:
         user, token = users.register(form.code.get_secret_value(), form.username, form.password.get_secret_value())
@@ -70,6 +84,23 @@ def register(form: RegistrationForm, request: Request, response: Response, users
 @router.get("/api/auth/me")
 def me(user: User = Depends(current_user)):
     return user.public()
+
+
+@router.post("/api/auth/reset", dependencies=[Depends(limit_auth)])
+def reset_password(form: ResetForm, users: UserStore = Depends(user_store)):
+    try:
+        users.reset_password(form.code.get_secret_value(), form.password.get_secret_value())
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    return {"status": "ok"}
+
+
+@router.post("/api/admin/users/{user_id}/reset", dependencies=[Depends(admin_user)])
+def create_reset(user_id: str, users: UserStore = Depends(user_store)):
+    try:
+        return {"code": users.create_reset(user_id)}
+    except KeyError:
+        raise HTTPException(404, "找不到可重置的用户") from None
 
 
 @router.post("/api/auth/logout")
@@ -111,7 +142,16 @@ def inspect_user(user_id: str, users: UserStore = Depends(user_store)):
     store = users.store.for_user(user_id)
     return {
         "user": record,
-        "bindings": store.list_credentials(),
+        "bindings": store.list_credentials(include_paused=True),
         "accounts": store.list_accounts(),
         "runs": store.list_runs(20),
     }
+
+
+@router.put("/api/admin/users/{user_id}/access", dependencies=[Depends(admin_user)])
+def set_user_access(user_id: str, form: AccessForm, users: UserStore = Depends(user_store)):
+    try:
+        users.set_enabled(user_id, form.enabled)
+    except KeyError:
+        raise HTTPException(404, "找不到可管理的平台用户") from None
+    return {"enabled": form.enabled}

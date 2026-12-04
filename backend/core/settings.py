@@ -1,0 +1,173 @@
+"""多人模式的平台调度、个人设置和每日执行记录。"""
+
+from dataclasses import asdict
+from datetime import datetime, timedelta, timezone
+import time
+from zoneinfo import ZoneInfo
+
+from .registry import ModuleRegistry
+from .storage import SQLitePlatformStore
+from .users import User
+
+
+BEIJING = ZoneInfo("Asia/Shanghai")
+
+
+class PlatformSettings:
+    def __init__(self, store: SQLitePlatformStore, registry: ModuleRegistry):
+        self.store = store
+        self.registry = registry
+        with store._connection() as db:
+            db.executescript("""
+                CREATE TABLE IF NOT EXISTS module_audience (
+                    module_id TEXT PRIMARY KEY, audience TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS task_schedules (
+                    task_id TEXT PRIMARY KEY, time TEXT NOT NULL, enabled INTEGER NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS personal_tasks (
+                    user_id TEXT NOT NULL, task_id TEXT NOT NULL, enabled INTEGER NOT NULL,
+                    PRIMARY KEY (user_id, task_id)
+                );
+                CREATE TABLE IF NOT EXISTS personal_notifications (
+                    user_id TEXT PRIMARY KEY, mode TEXT NOT NULL, token BLOB
+                );
+                CREATE TABLE IF NOT EXISTS scheduled_runs (
+                    user_id TEXT NOT NULL, task_id TEXT NOT NULL, day TEXT NOT NULL,
+                    planned_at TEXT NOT NULL, started_at TEXT NOT NULL, status TEXT NOT NULL,
+                    interrupted_at TEXT,
+                    PRIMARY KEY (user_id, task_id, day)
+                );
+                CREATE TABLE IF NOT EXISTS notification_tests (
+                    user_id TEXT PRIMARY KEY, attempted_at INTEGER NOT NULL
+                );
+            """)
+
+            columns = {row["name"] for row in db.execute("PRAGMA table_info(scheduled_runs)")}
+            if "interrupted_at" not in columns:
+                db.execute("ALTER TABLE scheduled_runs ADD COLUMN interrupted_at TEXT")
+
+    def catalog(self, user: User):
+        with self.store._connection() as db:
+            audiences = dict(db.execute("SELECT module_id, audience FROM module_audience"))
+            schedules = {row["task_id"]: row for row in db.execute("SELECT * FROM task_schedules")}
+            preferences = dict(db.execute("SELECT task_id, enabled FROM personal_tasks WHERE user_id = ?", (user.id,)))
+        tasks = self.registry.tasks()
+        result = []
+        for manifest in self.registry.list_manifests():
+            audience = audiences.get(manifest.module_id, manifest.default_audience)
+            if user.role != "admin" and audience != "all":
+                continue
+            module = {**asdict(manifest), "audience": audience, "tasks": []}
+            for task in tasks.values():
+                if task.module_id != manifest.module_id:
+                    continue
+                saved = schedules.get(task.task_id)
+                module["tasks"].append({
+                    **asdict(task), "time": saved["time"] if saved else task.daily_time,
+                    "scheduled": bool(saved["enabled"]) if saved else task.default_enabled,
+                    "enabled": bool(preferences.get(task.task_id, True)),
+                })
+            result.append(module)
+        return result
+
+    def task_for(self, user: User, task_id: str):
+        for module in self.catalog(user):
+            for task in module["tasks"]:
+                if task["task_id"] == task_id and module["audience"] != "paused":
+                    return task
+        raise KeyError(task_id)
+
+    def module_for(self, user: User, module_id: str):
+        for module in self.catalog(user):
+            if module["module_id"] == module_id and module["audience"] != "paused":
+                return module
+        raise KeyError(module_id)
+
+    def set_audience(self, module_id, audience):
+        self.registry.get(module_id)
+        with self.store._connection() as db:
+            db.execute("INSERT INTO module_audience VALUES (?, ?) ON CONFLICT(module_id) "
+                       "DO UPDATE SET audience=excluded.audience", (module_id, audience))
+
+    def set_schedule(self, task_id, clock, enabled):
+        if task_id not in self.registry.tasks():
+            raise KeyError(task_id)
+        with self.store._connection() as db:
+            db.execute("INSERT INTO task_schedules VALUES (?, ?, ?) ON CONFLICT(task_id) "
+                       "DO UPDATE SET time=excluded.time, enabled=excluded.enabled", (task_id, clock, enabled))
+
+    def set_personal_task(self, user_id, task_id, enabled):
+        with self.store._connection() as db:
+            db.execute("INSERT INTO personal_tasks VALUES (?, ?, ?) ON CONFLICT(user_id, task_id) "
+                       "DO UPDATE SET enabled=excluded.enabled", (user_id, task_id, enabled))
+
+    def notification(self, user_id):
+        with self.store._connection() as db:
+            row = db.execute("SELECT mode, token FROM personal_notifications WHERE user_id = ?", (user_id,)).fetchone()
+        return (row["mode"], row["token"]) if row else ("failure", None)
+
+    def save_notification(self, user_id, mode, token):
+        encrypted = None if not token else self.store._cipher.encrypt(token.encode("utf-8"))
+        with self.store._connection() as db:
+            db.execute("INSERT INTO personal_notifications VALUES (?, ?, ?) ON CONFLICT(user_id) "
+                       "DO UPDATE SET mode=excluded.mode, token=COALESCE(excluded.token, personal_notifications.token)",
+                       (user_id, mode, encrypted))
+
+    def remove_notification(self, user_id):
+        with self.store._connection() as db:
+            db.execute("UPDATE personal_notifications SET token=NULL WHERE user_id = ?", (user_id,))
+
+    def notification_token(self, encrypted):
+        return self.store._cipher.decrypt(encrypted).decode("utf-8")
+
+    def claim_notification_test(self, user_id):
+        now = int(time.time())
+        with self.store._connection() as db:
+            return db.execute("""
+                INSERT INTO notification_tests VALUES (?, ?)
+                ON CONFLICT(user_id) DO UPDATE SET attempted_at=excluded.attempted_at
+                WHERE notification_tests.attempted_at <= ?
+            """, (user_id, now, now - 60)).rowcount == 1
+
+    def scheduled_for_day(self, user_id, day):
+        with self.store._connection() as db:
+            rows = db.execute("SELECT task_id, planned_at, started_at, status, interrupted_at FROM scheduled_runs "
+                              "WHERE user_id = ? AND day = ?", (user_id, day)).fetchall()
+        return {row["task_id"]: dict(row) for row in rows}
+
+    @staticmethod
+    def due_at(task, now):
+        hour, minute = map(int, task["time"].split(":"))
+        planned = now.replace(hour=hour, minute=minute, second=0, microsecond=0)
+        if planned > now:
+            planned -= timedelta(days=1)
+        if now < planned + timedelta(minutes=task["catchup_minutes"]):
+            return planned
+        return None
+
+    def claim_due(self, user_id, task, now):
+        planned = self.due_at(task, now)
+        if planned is None:
+            return None
+        day = planned.date().isoformat()
+        with self.store._connection() as db:
+            claimed = db.execute(
+                "INSERT OR IGNORE INTO scheduled_runs (user_id, task_id, day, planned_at, started_at, status) "
+                "VALUES (?, ?, ?, ?, ?, 'running')",
+                (user_id, task["task_id"], day, planned.isoformat(), now.isoformat()),
+            ).rowcount == 1
+        return day if claimed else None
+
+    def finish_scheduled(self, user_id, task_id, day, status):
+        with self.store._connection() as db:
+            db.execute("UPDATE scheduled_runs SET status = ? WHERE user_id = ? AND task_id = ? AND day = ?",
+                       (status, user_id, task_id, day))
+
+    def mark_interrupted(self):
+        now = datetime.now(timezone.utc).isoformat()
+        with self.store._connection() as db:
+            db.execute("UPDATE scheduled_runs SET status = 'interrupted', interrupted_at = ? WHERE status = 'running'",
+                       (now,))
+            db.execute("UPDATE runs SET status = 'interrupted', finished_at = ?, summary = '任务运行中断' "
+                       "WHERE status = 'running'", (now,))

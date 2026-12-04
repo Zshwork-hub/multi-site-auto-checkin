@@ -25,3 +25,6 @@ class ModuleRegistry:
 
     def list_manifests(self):
         return [module.get_manifest() for module in self._modules.values()]
+
+    def tasks(self):
+        return {task.task_id: task for module in self._modules.values() for task in module.list_tasks()}

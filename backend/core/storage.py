@@ -89,6 +89,7 @@ class SQLitePlatformStore:
                     owner_id TEXT NOT NULL DEFAULT '',
                     task_id TEXT NOT NULL,
                     account_id TEXT NOT NULL,
+                    credential_id TEXT NOT NULL DEFAULT '',
                     status TEXT NOT NULL,
                     started_at TEXT NOT NULL,
                     finished_at TEXT,
@@ -116,6 +117,10 @@ class SQLitePlatformStore:
                     connection.execute(f"ALTER TABLE {table} ADD COLUMN owner_id TEXT NOT NULL DEFAULT ''")
             connection.execute("CREATE INDEX IF NOT EXISTS credentials_owner ON credentials(owner_id, module_id)")
             connection.execute("CREATE INDEX IF NOT EXISTS runs_owner ON runs(owner_id, started_at)")
+            if "credential_id" not in {row["name"] for row in connection.execute("PRAGMA table_info(runs)")}:
+                connection.execute("ALTER TABLE runs ADD COLUMN credential_id TEXT NOT NULL DEFAULT ''")
+                connection.execute("UPDATE runs SET credential_id = COALESCE("
+                                   "(SELECT credential_id FROM accounts WHERE accounts.id = runs.account_id), '')")
 
     def _migrate_accounts_table(self, connection: sqlite3.Connection) -> None:
         """迁移第一阶段早期版本的账号表，补充跨游戏唯一键。"""
@@ -254,9 +259,11 @@ class SQLitePlatformStore:
                 (credential_id,),
             )
 
-    def list_credentials(self, module_id: str | None = None) -> list[dict[str, str]]:
-        query = "SELECT id, module_id, name, credential_type FROM credentials WHERE status = 'active' AND (? IS NULL OR owner_id = ?)"
+    def list_credentials(self, module_id: str | None = None, *, include_paused: bool = False) -> list[dict[str, Any]]:
+        query = "SELECT id, module_id, name, credential_type, status FROM credentials WHERE (? IS NULL OR owner_id = ?)"
         params: tuple[Any, ...] = (self.owner_id, self.owner_id)
+        if not include_paused:
+            query += " AND status = 'active'"
         if module_id:
             query += " AND module_id = ?"
             params += (module_id,)
@@ -269,9 +276,24 @@ class SQLitePlatformStore:
                 "module_id": row["module_id"],
                 "name": row["name"],
                 "credential_type": row["credential_type"],
+                "enabled": row["status"] == "active",
             }
             for row in rows
         ]
+
+    def remove_credential(self, credential_id: str) -> bool:
+        with self._connection() as connection:
+            return connection.execute(
+                "DELETE FROM credentials WHERE id = ? AND (? IS NULL OR owner_id = ?)",
+                (credential_id, self.owner_id, self.owner_id),
+            ).rowcount == 1
+
+    def update_binding(self, credential_id: str, name: str, enabled: bool) -> bool:
+        with self._connection() as connection:
+            return connection.execute(
+                "UPDATE credentials SET name = ?, status = ? WHERE id = ? AND (? IS NULL OR owner_id = ?)",
+                (name, "active" if enabled else "paused", credential_id, self.owner_id, self.owner_id),
+            ).rowcount == 1
 
     def upsert_accounts(
         self,
@@ -386,17 +408,19 @@ class SQLitePlatformStore:
             owner_id = self.owner_id or ""
             if credential_id is not None or account_id:
                 row = connection.execute(
-                    "SELECT owner_id FROM credentials WHERE id = COALESCE(?, "
+                    "SELECT id, owner_id FROM credentials WHERE id = COALESCE(?, "
                     "(SELECT credential_id FROM accounts WHERE id = ?)) AND (? IS NULL OR owner_id = ?)",
                     (credential_id, account_id, self.owner_id, self.owner_id),
                 ).fetchone()
                 if row is not None:
                     owner_id = row["owner_id"]
+                    credential_id = row["id"]
                 elif self.owner_id is not None:
                     raise KeyError("找不到该账号")
             connection.execute(
-                "INSERT INTO runs (id, task_id, account_id, status, started_at, owner_id) VALUES (?, ?, ?, 'running', ?, ?)",
-                (run_id, task_id, account_id, datetime.now(timezone.utc).isoformat(), owner_id),
+                "INSERT INTO runs (id, task_id, account_id, status, started_at, owner_id, credential_id) "
+                "VALUES (?, ?, ?, 'running', ?, ?, ?)",
+                (run_id, task_id, account_id, datetime.now(timezone.utc).isoformat(), owner_id, credential_id or ""),
             )
         return run_id
 
@@ -439,14 +463,16 @@ class SQLitePlatformStore:
             started_at=datetime.fromisoformat(row["started_at"]),
             finished_at=datetime.fromisoformat(row["finished_at"]) if row["finished_at"] else None,
             summary=row["summary"],
+            credential_id=row["credential_id"],
         )
 
-    def list_runs(self, limit: int = 50) -> list[RunRecord]:
+    def list_runs(self, limit: int = 50, *, since: str | None = None) -> list[RunRecord]:
         limit = max(1, min(limit, 200))
         with self._connection() as connection:
             rows = connection.execute(
-                "SELECT * FROM runs WHERE (? IS NULL OR owner_id = ?) ORDER BY started_at DESC LIMIT ?",
-                (self.owner_id, self.owner_id, limit),
+                "SELECT * FROM runs WHERE (? IS NULL OR owner_id = ?) AND (? IS NULL OR started_at >= ?) "
+                "ORDER BY started_at DESC LIMIT ?",
+                (self.owner_id, self.owner_id, since, since, -1 if since else limit),
             ).fetchall()
         return [
             RunRecord(
@@ -459,6 +485,7 @@ class SQLitePlatformStore:
                 if row["finished_at"]
                 else None,
                 summary=row["summary"],
+                credential_id=row["credential_id"],
             )
             for row in rows
         ]

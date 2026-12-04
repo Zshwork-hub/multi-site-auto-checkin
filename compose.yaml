@@ -1,0 +1,42 @@
+name: checkin-platform
+
+services:
+  checkin:
+    build: .
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    stop_grace_period: 45s
+    environment:
+      PLATFORM_MASTER_KEY: ${PLATFORM_MASTER_KEY:?Set the database encryption key}
+      PLATFORM_DATABASE: /app/data/platform.db
+      PLATFORM_MULTIUSER: "1"
+      PLATFORM_PUBLIC_HOST: ${PLATFORM_PUBLIC_HOST:?Set the public hostname}
+      PLATFORM_SCHEDULER: ${PLATFORM_SCHEDULER:-0}
+    volumes:
+      - checkin_data:/app/data
+    healthcheck:
+      test: ["CMD", "python", "-c", "import os, urllib.request as u; u.urlopen(u.Request('http://127.0.0.1:8000/health', headers={'Host': os.environ['PLATFORM_PUBLIC_HOST']}), timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    network_mode: service:checkin
+    depends_on:
+      checkin:
+        condition: service_healthy
+        restart: true
+    environment:
+      PLATFORM_PUBLIC_HOST: ${PLATFORM_PUBLIC_HOST:?Set the public hostname}
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+
+volumes:
+  checkin_data:
+  caddy_data:
+  caddy_config:

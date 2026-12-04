@@ -15,7 +15,7 @@ RED_PACKET_TASK = "aivalux.red_packet"
 
 class AivaluxModule:
     def get_manifest(self) -> ModuleManifest:
-        return ModuleManifest("aivalux", "Aivalux", credential_types=("password",))
+        return ModuleManifest("aivalux", "Aivalux", credential_types=("password",), default_audience="admin")
 
     def validate_credential(self, credential: Credential) -> tuple[bool, str]:
         if credential.get("email") and credential.get("password"):
@@ -25,7 +25,8 @@ class AivaluxModule:
     def list_tasks(self) -> list[TaskDefinition]:
         return [
             TaskDefinition(CHECKIN_TASK, "aivalux", "Aivalux 每日签到", "执行每日免费签到"),
-            TaskDefinition(RED_PACKET_TASK, "aivalux", "Aivalux 红包领取", "查询并领取可领红包", False),
+            TaskDefinition(RED_PACKET_TASK, "aivalux", "Aivalux 红包领取", "查询并领取可领红包",
+                           False, "09:30", 5),
         ]
 
     def discover_accounts(self, credential: Credential) -> list[AccountProfile]:
@@ -43,11 +44,18 @@ class AivaluxModule:
                 status_data = get_status(session, tokens)
                 if task_id == CHECKIN_TASK:
                     message, _ = check_in(session, tokens, status_data)
-                    success = True
+                    status = "success"
                 else:
+                    packet = status_data.get("red_packet")
                     success, message = claim_red_packet(session, tokens, status_data)
+                    status = "success" if success else "failed"
+                    if success and (
+                        not isinstance(packet, dict)
+                        or (not packet.get("claimed") and packet.get("can_claim") is not True)
+                        or message == "红包已被抢完"
+                    ):
+                        status = "skipped"
         except AivaluxError as exc:
-            success = False
+            status = "failed"
             message = "登录已失效，请更新 Aivalux 登录" if exc.status == 401 else str(exc)
-        status = "success" if success else "failed"
         return TaskResult(status, message, (TaskItemResult(status, message, "Aivalux"),))

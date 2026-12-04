@@ -156,10 +156,10 @@ def safe_message(value: Any, limit: int = 300) -> str:
     return text[:limit]
 
 
-def push_message(content: str, title: str = "多站签到报告") -> tuple[bool, str]:
+def push_message(content: str, title: str = "多站签到报告", *, token: str | None = None) -> tuple[bool, str]:
     """通过 PushPlus 推送 Markdown 消息。"""
 
-    token = os.getenv("PUSHPLUS_TOKEN", "").strip()
+    token = (os.getenv("PUSHPLUS_TOKEN", "") if token is None else token).strip()
     if not token:
         return False, "未配置 PUSHPLUS_TOKEN"
 
