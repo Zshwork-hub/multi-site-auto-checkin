@@ -42,6 +42,7 @@ class QRLoginSession:
     status: str = "Created"
     account_name: str = ""
     replace_id: str = ""
+    owner_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -99,7 +100,7 @@ class MiHoYoQRLoginService:
         image.save(buffer, format="PNG")
         return base64.b64encode(buffer.getvalue()).decode("ascii")
 
-    def start(self, account_name: str = "", replace_id: str = "") -> QRLoginStatus:
+    def start(self, account_name: str = "", replace_id: str = "", *, owner_id: str | None = None) -> QRLoginStatus:
         self._cleanup_expired()
         if len(self._sessions) >= 20:
             raise QRLoginError("二维码登录会话过多，请稍后重试")
@@ -142,6 +143,7 @@ class MiHoYoQRLoginService:
                 http=http,
                 account_name=account_name,
                 replace_id=replace_id,
+                owner_id=owner_id,
             )
             return QRLoginStatus(
                 session_id=session_id,
@@ -156,9 +158,9 @@ class MiHoYoQRLoginService:
             http.close()
             raise
 
-    def poll(self, session_id: str, account_name: str = "二维码账号") -> QRLoginStatus:
+    def poll(self, session_id: str, account_name: str = "二维码账号", *, owner_id: str | None = None) -> QRLoginStatus:
         session = self._sessions.get(session_id)
-        if session is None:
+        if session is None or session.owner_id != owner_id:
             raise QRLoginError("二维码会话不存在或已结束")
         self._cleanup_expired(exclude={session_id})
         if time.time() >= session.expires_at:
@@ -206,10 +208,11 @@ class MiHoYoQRLoginService:
             raise QRLoginError("登录已确认，但未获取到登录 Cookie")
         try:
             credential_id = session.replace_id
+            store = self.store.for_user(owner_id) if owner_id is not None else self.store
             if credential_id:
-                self.store.replace_cookie(credential_id, "mihoyo", cookie)
+                store.replace_cookie(credential_id, "mihoyo", cookie)
             else:
-                credential_id = self.store.save_manual_cookie(
+                credential_id = store.save_manual_cookie(
                     "mihoyo", session.account_name or account_name, cookie
                 )
         finally:
@@ -226,8 +229,10 @@ class MiHoYoQRLoginService:
         cookies = requests.utils.dict_from_cookiejar(http.cookies)
         return "; ".join(f"{key}={value}" for key, value in cookies.items())
 
-    def cancel(self, session_id: str) -> None:
-        self._close(session_id)
+    def cancel(self, session_id: str, *, owner_id: str | None = None) -> None:
+        session = self._sessions.get(session_id)
+        if session is not None and session.owner_id == owner_id:
+            self._close(session_id)
 
     def _cleanup_expired(self, exclude: set[str] | None = None) -> None:
         now = time.time()

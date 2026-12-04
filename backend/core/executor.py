@@ -118,7 +118,7 @@ class TaskExecutor:
                     continue
                 status, message = "skipped", "没有找到绑定的游戏角色"
             detail = f"{info['name']}：{message}"
-            run_id = self.store.start_run(task_id, "")
+            run_id = self.store.start_run(task_id, "", credential_id=current_id)
             self.store.finish_run(run_id, status, detail)
             run_ids.append(run_id)
             if status == "failed":

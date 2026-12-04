@@ -31,6 +31,23 @@ $env:PLATFORM_MASTER_KEY = (python -c "from cryptography.fernet import Fernet; p
 
 管理台只接受本机访问。关闭管理台进程会结束正在进行的扫码会话，已保存的登录和历史记录仍保存在数据库中。日常定时任务由独立调度器执行。
 
+## 多人模式本机验收
+
+在使用同一主密钥的 PowerShell 窗口中，给多人验收选一个独立的数据库。
+
+```powershell
+$env:PLATFORM_DATABASE = "data/multiuser.db"
+python -m backend.init_admin
+$env:PLATFORM_MULTIUSER = "1"
+python -m backend.web.server --port 8001
+```
+
+打开 [多人签到台](http://127.0.0.1:8001/) 并用刚创建的管理员账号登录。打开「管理台 → 生成邀请」，复制链接或邀请码。在无痕窗口使用邀请注册，再绑定自己的米游社账号。邀请有效期为 24 小时，注册成功后核销。管理员可在邀请列表撤销尚未使用的邀请，也可按用户名或平台账号编号只读查询用户资料。
+
+为已有本机数据库初始化管理员时，原凭据和运行记录会归到该管理员名下。初始化前先停止使用该数据库的本机服务和调度器，并保留数据库及主密钥的备份。多人模式目前可验证登录与手动签到。按用户运行定时任务、通知和公网部署将在后续接入。
+
+在多人数据库中使用命令行保存凭据、扫码绑定或手动运行任务时，添加 `--user 平台用户名` 指定操作的用户。
+
 ## 保存手动 Cookie
 
 ```powershell
@@ -104,7 +121,7 @@ python -m backend.web.server --host 127.0.0.1 --port 8000
 
 ```text
 POST /api/modules/mihoyo/qr/start
-GET  /api/modules/mihoyo/qr/{session_id}
+POST /api/modules/mihoyo/qr/{session_id}
 POST /api/modules/mihoyo/qr/{session_id}/cancel
 ```
 

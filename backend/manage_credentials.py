@@ -12,6 +12,7 @@ import os
 from cryptography.fernet import Fernet
 
 from .core.storage import SQLitePlatformStore
+from .core.users import UserStore
 
 
 def main() -> int:
@@ -19,6 +20,7 @@ def main() -> int:
     parser.add_argument("--module", default="mihoyo", help="模块 ID")
     parser.add_argument("--name", default="手动账号", help="账号显示名称")
     parser.add_argument("--database", default="data/platform.db", help="SQLite 文件路径")
+    parser.add_argument("--user", help="多人模式的平台用户名")
     parser.add_argument("--password-login", action="store_true", help="输入账号和密码")
     parser.add_argument("--replace", metavar="ID", help="更新指定凭据，保留运行记录")
     args = parser.parse_args()
@@ -31,7 +33,10 @@ def main() -> int:
     except Exception as exc:
         raise SystemExit("PLATFORM_MASTER_KEY 不是有效的 Fernet 密钥") from exc
 
-    store = SQLitePlatformStore(args.database, master_key)
+    try:
+        store = UserStore(SQLitePlatformStore(args.database, master_key)).command_store(args.user)
+    except ValueError as exc:
+        parser.error(str(exc))
     credential_id = args.replace
     try:
         if args.password_login:

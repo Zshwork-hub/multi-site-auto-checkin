@@ -6,6 +6,7 @@ import json
 import sqlite3
 import uuid
 from contextlib import contextmanager
+from copy import copy
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -29,7 +30,15 @@ class SQLitePlatformStore:
         self.database_path = Path(database_path)
         self.database_path.parent.mkdir(parents=True, exist_ok=True)
         self._cipher = Fernet(master_key)
+        self.owner_id: str | None = None
         self._initialize()
+
+    def for_user(self, user_id: str) -> SQLitePlatformStore:
+        if not user_id:
+            raise ValueError("缺少平台用户")
+        scoped = copy(self)
+        scoped.owner_id = user_id
+        return scoped
 
     def _connect(self) -> sqlite3.Connection:
         connection = sqlite3.connect(self.database_path)
@@ -56,6 +65,7 @@ class SQLitePlatformStore:
                 """
                 CREATE TABLE IF NOT EXISTS credentials (
                     id TEXT PRIMARY KEY,
+                    owner_id TEXT NOT NULL DEFAULT '',
                     module_id TEXT NOT NULL,
                     name TEXT NOT NULL,
                     credential_type TEXT NOT NULL,
@@ -76,6 +86,7 @@ class SQLitePlatformStore:
                 );
                 CREATE TABLE IF NOT EXISTS runs (
                     id TEXT PRIMARY KEY,
+                    owner_id TEXT NOT NULL DEFAULT '',
                     task_id TEXT NOT NULL,
                     account_id TEXT NOT NULL,
                     status TEXT NOT NULL,
@@ -99,6 +110,12 @@ class SQLitePlatformStore:
             }
             if "identity_key" not in columns:
                 self._migrate_accounts_table(connection)
+            for table in ("credentials", "runs"):
+                columns = {row["name"] for row in connection.execute(f"PRAGMA table_info({table})")}
+                if "owner_id" not in columns:
+                    connection.execute(f"ALTER TABLE {table} ADD COLUMN owner_id TEXT NOT NULL DEFAULT ''")
+            connection.execute("CREATE INDEX IF NOT EXISTS credentials_owner ON credentials(owner_id, module_id)")
+            connection.execute("CREATE INDEX IF NOT EXISTS runs_owner ON runs(owner_id, started_at)")
 
     def _migrate_accounts_table(self, connection: sqlite3.Connection) -> None:
         """迁移第一阶段早期版本的账号表，补充跨游戏唯一键。"""
@@ -188,18 +205,19 @@ class SQLitePlatformStore:
             connection.execute(
                 """
                 INSERT INTO credentials
-                    (id, module_id, name, credential_type, encrypted_value, created_at)
-                VALUES (?, ?, ?, ?, ?, ?)
+                    (id, module_id, name, credential_type, encrypted_value, created_at, owner_id)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
                 """,
-                (credential_id, module_id, name.strip() or "手动账号", credential_type, encrypted, now),
+                (credential_id, module_id, name.strip() or "手动账号", credential_type, encrypted, now, self.owner_id or ""),
             )
         return credential_id
 
     def get_credential(self, credential_id: str) -> dict[str, str]:
         with self._connection() as connection:
             row = connection.execute(
-                "SELECT module_id, credential_type, encrypted_value FROM credentials WHERE id = ?",
-                (credential_id,),
+                "SELECT module_id, credential_type, encrypted_value FROM credentials "
+                "WHERE id = ? AND (? IS NULL OR owner_id = ?)",
+                (credential_id, self.owner_id, self.owner_id),
             ).fetchone()
         if row is None:
             raise KeyError(f"凭据不存在：{credential_id}")
@@ -225,8 +243,9 @@ class SQLitePlatformStore:
         with self._connection() as connection:
             cursor = connection.execute(
                 "UPDATE credentials SET encrypted_value = ? "
-                "WHERE id = ? AND module_id = ? AND credential_type = ? AND status = 'active'",
-                (encrypted, credential_id, module_id, credential_type),
+                "WHERE id = ? AND module_id = ? AND credential_type = ? AND status = 'active' "
+                "AND (? IS NULL OR owner_id = ?)",
+                (encrypted, credential_id, module_id, credential_type, self.owner_id, self.owner_id),
             )
             if cursor.rowcount != 1:
                 raise KeyError("找不到可更新的账号")
@@ -236,11 +255,11 @@ class SQLitePlatformStore:
             )
 
     def list_credentials(self, module_id: str | None = None) -> list[dict[str, str]]:
-        query = "SELECT id, module_id, name, credential_type FROM credentials WHERE status = 'active'"
-        params: tuple[Any, ...] = ()
+        query = "SELECT id, module_id, name, credential_type FROM credentials WHERE status = 'active' AND (? IS NULL OR owner_id = ?)"
+        params: tuple[Any, ...] = (self.owner_id, self.owner_id)
         if module_id:
             query += " AND module_id = ?"
-            params = (module_id,)
+            params += (module_id,)
         query += " ORDER BY created_at, id"
         with self._connection() as connection:
             rows = connection.execute(query, params).fetchall()
@@ -266,16 +285,17 @@ class SQLitePlatformStore:
         now = datetime.now(timezone.utc).isoformat()
         saved_accounts: dict[str, AccountProfile] = {}
         with self._connection() as connection:
-            if expected_credential is not None:
+            if expected_credential is not None or self.owner_id is not None:
                 # 查询游戏角色期间可能另有进程更新凭据，校验和写入在同一事务内执行。
                 connection.execute("BEGIN IMMEDIATE")
                 credential = connection.execute(
-                    "SELECT credential_type, encrypted_value FROM credentials WHERE id = ? AND status = 'active'",
-                    (credential_id,),
+                    "SELECT credential_type, encrypted_value FROM credentials "
+                    "WHERE id = ? AND status = 'active' AND (? IS NULL OR owner_id = ?)",
+                    (credential_id, self.owner_id, self.owner_id),
                 ).fetchone()
                 if credential is None:
                     raise CredentialChanged("登录已更新，请重新查询角色")
-                if self._credential_value(credential) != expected_credential:
+                if expected_credential is not None and self._credential_value(credential) != expected_credential:
                     raise CredentialChanged("登录已更新，请重新查询角色")
             if complete:
                 connection.execute(
@@ -319,12 +339,15 @@ class SQLitePlatformStore:
         return list(saved_accounts.values())
 
     def list_accounts(self, module_id: str | None = None) -> list[AccountProfile]:
-        query = "SELECT * FROM accounts WHERE status = 'active'"
-        params: tuple[Any, ...] = ()
+        query = (
+            "SELECT a.* FROM accounts a JOIN credentials c ON a.credential_id = c.id "
+            "WHERE a.status = 'active' AND (? IS NULL OR c.owner_id = ?)"
+        )
+        params: tuple[Any, ...] = (self.owner_id, self.owner_id)
         if module_id:
-            query += " AND module_id = ?"
-            params = (module_id,)
-        query += " ORDER BY created_at, id"
+            query += " AND a.module_id = ?"
+            params += (module_id,)
+        query += " ORDER BY a.created_at, a.id"
         with self._connection() as connection:
             rows = connection.execute(query, params).fetchall()
         return [
@@ -342,8 +365,9 @@ class SQLitePlatformStore:
     def get_account(self, account_id: str) -> AccountProfile:
         with self._connection() as connection:
             row = connection.execute(
-                "SELECT * FROM accounts WHERE id = ? AND status = 'active'",
-                (account_id,),
+                "SELECT a.* FROM accounts a JOIN credentials c ON a.credential_id = c.id "
+                "WHERE a.id = ? AND a.status = 'active' AND (? IS NULL OR c.owner_id = ?)",
+                (account_id, self.owner_id, self.owner_id),
             ).fetchone()
         if row is None:
             raise KeyError(f"账号不存在：{account_id}")
@@ -356,12 +380,23 @@ class SQLitePlatformStore:
             metadata=json.loads(row["metadata_json"]),
         )
 
-    def start_run(self, task_id: str, account_id: str) -> str:
+    def start_run(self, task_id: str, account_id: str, *, credential_id: str | None = None) -> str:
         run_id = str(uuid.uuid4())
         with self._connection() as connection:
+            owner_id = self.owner_id or ""
+            if credential_id is not None or account_id:
+                row = connection.execute(
+                    "SELECT owner_id FROM credentials WHERE id = COALESCE(?, "
+                    "(SELECT credential_id FROM accounts WHERE id = ?)) AND (? IS NULL OR owner_id = ?)",
+                    (credential_id, account_id, self.owner_id, self.owner_id),
+                ).fetchone()
+                if row is not None:
+                    owner_id = row["owner_id"]
+                elif self.owner_id is not None:
+                    raise KeyError("找不到该账号")
             connection.execute(
-                "INSERT INTO runs (id, task_id, account_id, status, started_at) VALUES (?, ?, ?, 'running', ?)",
-                (run_id, task_id, account_id, datetime.now(timezone.utc).isoformat()),
+                "INSERT INTO runs (id, task_id, account_id, status, started_at, owner_id) VALUES (?, ?, ?, 'running', ?, ?)",
+                (run_id, task_id, account_id, datetime.now(timezone.utc).isoformat(), owner_id),
             )
         return run_id
 
@@ -374,8 +409,8 @@ class SQLitePlatformStore:
     ) -> None:
         with self._connection() as connection:
             cursor = connection.execute(
-                "UPDATE runs SET status = ?, summary = ?, finished_at = ? WHERE id = ?",
-                (status, summary, datetime.now(timezone.utc).isoformat(), run_id),
+                "UPDATE runs SET status = ?, summary = ?, finished_at = ? WHERE id = ? AND (? IS NULL OR owner_id = ?)",
+                (status, summary, datetime.now(timezone.utc).isoformat(), run_id, self.owner_id, self.owner_id),
             )
             if cursor.rowcount != 1:
                 raise KeyError(f"运行记录不存在：{run_id}")
@@ -392,7 +427,8 @@ class SQLitePlatformStore:
 
     def get_run(self, run_id: str) -> RunRecord:
         with self._connection() as connection:
-            row = connection.execute("SELECT * FROM runs WHERE id = ?", (run_id,)).fetchone()
+            row = connection.execute("SELECT * FROM runs WHERE id = ? AND (? IS NULL OR owner_id = ?)",
+                                     (run_id, self.owner_id, self.owner_id)).fetchone()
         if row is None:
             raise KeyError(f"运行记录不存在：{run_id}")
         return RunRecord(
@@ -409,7 +445,8 @@ class SQLitePlatformStore:
         limit = max(1, min(limit, 200))
         with self._connection() as connection:
             rows = connection.execute(
-                "SELECT * FROM runs ORDER BY started_at DESC LIMIT ?", (limit,)
+                "SELECT * FROM runs WHERE (? IS NULL OR owner_id = ?) ORDER BY started_at DESC LIMIT ?",
+                (self.owner_id, self.owner_id, limit),
             ).fetchall()
         return [
             RunRecord(
@@ -429,7 +466,8 @@ class SQLitePlatformStore:
     def get_run_items(self, run_id: str) -> list[dict[str, str]]:
         with self._connection() as connection:
             rows = connection.execute(
-                "SELECT game, role_uid, status, reward, message FROM run_items WHERE run_id = ? ORDER BY id",
-                (run_id,),
+                "SELECT i.game, i.role_uid, i.status, i.reward, i.message FROM run_items i "
+                "JOIN runs r ON i.run_id = r.id WHERE r.id = ? AND (? IS NULL OR r.owner_id = ?) ORDER BY i.id",
+                (run_id, self.owner_id, self.owner_id),
             ).fetchall()
         return [dict(row) for row in rows]

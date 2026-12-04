@@ -293,7 +293,7 @@ function closeLogin() {
 
 async function pollQr(qr) {
   try {
-    const result = await api(`${qrUrl}/${encodeURIComponent(qr.id)}`);
+    const result = await api(`${qrUrl}/${encodeURIComponent(qr.id)}`, "POST");
     if (login?.qr !== qr) {
       if (result.credential_id) await loadAccounts();
       return;
@@ -381,8 +381,206 @@ byId("make-qr").addEventListener("click", generateQr);
 byId("cookie-panel").addEventListener("submit", saveCookie);
 loginDialog.addEventListener("cancel", (event) => { event.preventDefault(); closeLogin(); });
 
-loadAccounts().catch((error) => {
-  byId("account-count").textContent = "账号读取失败";
-  notice(byId("account-status"), error.message, true);
+let platformUser = null;
+let registration = false;
+const inviteStatuses = { pending: "待使用", used: "已使用", expired: "已过期", revoked: "已撤销" };
+
+function setAuthMode(register) {
+  registration = register;
+  byId("auth-title").textContent = register ? "接受邀请" : "登录签到台";
+  byId("auth-submit").textContent = register ? "注册并登录" : "登录";
+  byId("auth-switch").textContent = register ? "已有账号，去登录" : "使用邀请码注册";
+  byId("invite-label").hidden = !register;
+  byId("invite-code").hidden = !register;
+  byId("invite-code").required = register;
+  byId("password-hint").hidden = !register;
+  byId("platform-password").autocomplete = register ? "new-password" : "current-password";
+  byId("platform-password").minLength = register ? 12 : 0;
+  notice(byId("auth-status"), "");
+}
+
+function showWorkspace() {
+  const admin = platformUser?.role === "admin";
+  const viewingAdmin = admin && location.hash === "#admin";
+  byId("platform-auth").hidden = true;
+  byId("workspace").hidden = viewingAdmin;
+  byId("workspace-nav").hidden = false;
+  byId("sign-out").hidden = !platformUser;
+  byId("admin-link").hidden = !admin;
+  byId("admin").hidden = !viewingAdmin;
+  if (viewingAdmin) {
+    void refreshAdmin();
+    return;
+  }
+  loadAccounts().catch(error => {
+    byId("account-count").textContent = "账号读取失败";
+    notice(byId("account-status"), error.message, true);
+  });
+  void loadHistory();
+}
+
+function clearInviteLink() {
+  const parameters = new URLSearchParams(location.hash.slice(1));
+  const code = parameters.get("invite");
+  if (code) window.history.replaceState(null, "", location.pathname);
+  return code;
+}
+
+async function initializePlatform() {
+  const code = clearInviteLink();
+  try {
+    const mode = await api("/api/platform");
+    if (mode.login_required) {
+      try {
+        platformUser = await api("/api/auth/me");
+      } catch (error) {
+        if (error.status !== 401) throw error;
+        byId("platform-auth").hidden = false;
+        setAuthMode(Boolean(code));
+        byId("invite-code").value = code || "";
+        return;
+      }
+    }
+    showWorkspace();
+  } catch (error) {
+    notice(byId("platform-status"), error.message, true);
+    return;
+  } finally {
+    if (!byId("platform-status").classList.contains("error")) notice(byId("platform-status"), "");
+  }
+}
+
+function adminDialog(title, ...content) {
+  byId("admin-dialog-title").textContent = title;
+  byId("admin-dialog-body").replaceChildren(...content);
+  if (!byId("admin-dialog").open) byId("admin-dialog").showModal();
+}
+
+function adminRow(title, detail, action) {
+  const entry = node("div", "", "history-row");
+  const information = node("div", "", "history-row-body");
+  information.append(node("strong", title), node("p", detail, "muted"));
+  entry.append(information);
+  if (action) entry.append(action);
+  return entry;
+}
+
+async function inspectPlatformUser(id) {
+  try {
+    const data = await api(`/api/admin/users/${encodeURIComponent(id)}`);
+    const bindings = data.bindings.map(binding => adminRow(binding.name, binding.module_id));
+    const roles = data.accounts.map(account => adminRow(account.name,
+      [account.metadata.game_name, account.metadata.region_name, account.external_uid].filter(Boolean).join(" · ")));
+    const runs = data.runs.map(run => adminRow(run.task_id,
+      [dateFormat.format(new Date(run.started_at)), statusLabels[run.status], run.summary].filter(Boolean).join(" · ")));
+    adminDialog(data.user.username, node("p", data.user.id, "muted"),
+      node("h3", "绑定账号"), ...(bindings.length ? bindings : [node("p", "暂无绑定", "muted")]),
+      ...roles, node("h3", "最近运行"), ...(runs.length ? runs : [node("p", "暂无运行记录", "muted")]));
+  } catch (error) {
+    notice(byId("admin-status"), error.message, true);
+  }
+}
+
+async function refreshAdmin() {
+  try {
+    const query = encodeURIComponent(byId("user-query").value);
+    const [users, invites] = await Promise.all([api(`/api/admin/users?q=${query}`), api("/api/admin/invites")]);
+    byId("admin-users").replaceChildren(...users.map(user => adminRow(user.username,
+      `${user.binding_count} 个绑定 · ${user.id}`, button("查看资料", () => inspectPlatformUser(user.id)))));
+    if (!users.length) byId("admin-users").append(node("p", "没有找到匹配的用户", "muted"));
+    byId("admin-invites").replaceChildren(...invites.map(invite => adminRow(
+      inviteStatuses[invite.status], invite.used_by || dateFormat.format(new Date(invite.expires_at * 1000)),
+      invite.status === "pending" ? button("撤销", async () => {
+        try {
+          await api(`/api/admin/invites/${encodeURIComponent(invite.id)}`, "DELETE");
+          await refreshAdmin();
+        } catch (error) {
+          notice(byId("admin-status"), error.message, true);
+        }
+      }) : null)));
+    if (!invites.length) byId("admin-invites").append(node("p", "暂无邀请", "muted"));
+  } catch (error) {
+    notice(byId("admin-status"), error.message, true);
+  }
+}
+
+function copyField(id, label, value) {
+  const field = node("div");
+  const caption = node("label", label);
+  caption.htmlFor = id;
+  const input = node("input");
+  input.id = id;
+  input.readOnly = true;
+  input.value = value;
+  const copy = button("复制", async () => {
+    input.select();
+    try {
+      await navigator.clipboard.writeText(value);
+      copy.textContent = "已复制";
+    } catch {
+      copy.textContent = "请复制选中文本";
+    }
+  });
+  field.append(caption, input, copy);
+  return field;
+}
+
+byId("platform-login").addEventListener("submit", async event => {
+  event.preventDefault();
+  const password = byId("platform-password");
+  const data = { username: byId("platform-name").value, password: password.value };
+  if (registration) data.code = byId("invite-code").value;
+  byId("auth-submit").disabled = true;
+  try {
+    platformUser = await api(registration ? "/api/auth/register" : "/api/auth/login", "POST", data);
+    byId("platform-login").reset();
+    showWorkspace();
+  } catch (error) {
+    notice(byId("auth-status"), error.message, true);
+  } finally {
+    password.value = "";
+    byId("auth-submit").disabled = false;
+  }
 });
-void loadHistory();
+byId("auth-switch").addEventListener("click", () => setAuthMode(!registration));
+byId("sign-out").addEventListener("click", async () => {
+  try {
+    await api("/api/auth/logout", "POST");
+    location.replace(location.pathname);
+  } catch (error) {
+    notice(byId("platform-status"), error.message, true);
+  }
+});
+byId("user-search").addEventListener("submit", event => {
+  event.preventDefault();
+  void refreshAdmin();
+});
+byId("create-invite").addEventListener("click", async () => {
+  byId("create-invite").disabled = true;
+  try {
+    const invite = await api("/api/admin/invites", "POST");
+    const link = new URL(location.pathname, location.origin);
+    link.hash = "invite=" + encodeURIComponent(invite.code);
+    adminDialog("邀请用户", node("p", "24 小时有效，可注册一位用户。", "muted"),
+      copyField("new-invite-link", "邀请链接", link.href),
+      copyField("new-invite-code", "邀请码", invite.code));
+    await refreshAdmin();
+  } catch (error) {
+    notice(byId("admin-status"), error.message, true);
+  } finally {
+    byId("create-invite").disabled = false;
+  }
+});
+byId("admin-dialog").addEventListener("close", () => byId("admin-dialog-body").replaceChildren());
+window.addEventListener("hashchange", () => {
+  if (platformUser) {
+    showWorkspace();
+  } else if (!byId("platform-auth").hidden) {
+    const code = clearInviteLink();
+    if (code) {
+      setAuthMode(true);
+      byId("invite-code").value = code;
+    }
+  }
+});
+void initializePlatform();

@@ -8,6 +8,7 @@ import os
 from backend.core.executor import TaskExecutor
 from backend.core.scheduler import TaskScheduler
 from backend.core.storage import SQLitePlatformStore
+from backend.core.users import UserStore
 from backend.modules.registry import build_registry
 from backend.notification import notify_run
 
@@ -40,6 +41,8 @@ def main() -> int:
     if args.notify and not os.getenv("PUSHPLUS_TOKEN", "").strip():
         raise SystemExit("启用微信推送时请设置 PUSHPLUS_TOKEN")
     store = SQLitePlatformStore(args.database, master_key)
+    if UserStore(store).initialized():
+        parser.error("该数据库使用多人模式，请使用按用户分发结果的调度器")
     registry = build_registry()
     scheduler = TaskScheduler(TaskExecutor(store, registry), notify=notify_run if args.notify else None)
     tasks = args.daily or [(args.task_id, args.hour, args.minute)]

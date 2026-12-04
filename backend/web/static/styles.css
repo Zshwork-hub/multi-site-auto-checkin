@@ -14,6 +14,19 @@
 * { box-sizing: border-box; }
 [hidden], .notice:empty { display: none !important; }
 body { margin: 0; font-size: 15px; line-height: 1.55; }
+.auth-panel { max-width: 440px; margin: 28px auto; padding: 28px; }
+.auth-panel form, .search-form { display: grid; gap: 9px; margin-top: 16px; }
+.auth-panel label, .search-form label { margin: 0; }
+.auth-panel .actions { margin-top: 7px; }
+.admin-grid { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 16px; }
+.admin-grid .history-row, #admin-dialog .history-row { padding-inline: 0; }
+.admin-grid input { min-width: 0; }
+#admin-dialog-body label { margin-top: 10px; }
+#admin-dialog-body .actions { margin-top: 12px; }
+@media (max-width: 720px) {
+  .admin-grid { grid-template-columns: 1fr; }
+  .masthead-inner nav { gap: 8px; }
+}
 .frame { width: min(1100px, calc(100% - 48px)); margin-inline: auto; }
 .masthead { background: #fff; border-bottom: 1px solid var(--line); }
 .masthead-inner, .section-heading, .card-heading, .dialog-heading, .history-row {
