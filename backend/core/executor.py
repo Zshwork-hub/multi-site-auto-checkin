@@ -56,6 +56,7 @@ class TaskExecutor:
     def _sync_accounts(
         self, module: CheckinModule, credential_id: str, credential: dict[str, str]
     ) -> list[AccountProfile]:
+        expected = {key: value for key, value in credential.items() if key not in {"credential_id", "module_id"}}
         valid, message = module.validate_credential(credential)
         if not valid:
             raise CredentialRejected(message)
@@ -63,10 +64,10 @@ class TaskExecutor:
             accounts = module.discover_accounts(credential)
         except PartialDiscovery as exc:
             stored = self.store.upsert_accounts(
-                credential_id, exc.accounts, complete=False, expected_cookie=credential["cookie"]
+                credential_id, exc.accounts, complete=False, expected_credential=expected
             )
             raise PartialDiscovery(stored, str(exc)) from exc
-        return self.store.upsert_accounts(credential_id, accounts, expected_cookie=credential["cookie"])
+        return self.store.upsert_accounts(credential_id, accounts, expected_credential=expected)
 
     def execute_account(
         self, task_id: str, account: AccountProfile, credential: dict[str, str] | None = None
@@ -139,4 +140,5 @@ class TaskExecutor:
             return ExecutionReport(task_id, "failed", "；".join(failures), tuple(run_ids), tuple(items))
         if not targets:
             return ExecutionReport(task_id, "skipped", "没有发现可执行账号", tuple(run_ids), tuple(items))
-        return ExecutionReport(task_id, "success", f"完成 {len(targets)} 个游戏角色的签到", tuple(run_ids), tuple(items))
+        account_unit = module.get_manifest().account_unit
+        return ExecutionReport(task_id, "success", f"已处理 {len(targets)} 个{account_unit}", tuple(run_ids), tuple(items))

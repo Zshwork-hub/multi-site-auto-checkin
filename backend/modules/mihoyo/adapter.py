@@ -35,6 +35,7 @@ class MiHoYoModule:
             module_id="mihoyo",
             display_name="米游社",
             credential_types=("manual_cookie",),
+            account_unit="游戏角色",
         )
 
     def validate_credential(self, credential: dict[str, str]) -> tuple[bool, str]:

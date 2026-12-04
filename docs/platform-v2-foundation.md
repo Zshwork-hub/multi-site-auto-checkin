@@ -57,7 +57,28 @@ python -m backend.run_task mihoyo.game_checkin --database data/platform.db
 python -m backend.run_scheduler --database data/platform.db --task-id mihoyo.game_checkin --hour 7 --minute 15
 ```
 
-调度器当前只在独立分支中运行。新平台稳定前不修改旧工作流，也不删除旧 Secrets。
+需要微信通知时，在启动调度器的环境设置 `PUSHPLUS_TOKEN`，并在命令末尾加 `--notify`。每次定时任务结束后推送一条结果，可在管理台查看运行记录。现有 GitHub Actions 继续承担正式签到，常驻部署时再启用新版通知。
+
+可重复传入 `--daily 任务ID=HH:MM` 来配置多个每日任务。传入 `--daily` 时，调度器使用该列表中的任务和北京时间。
+
+## Aivalux 本机配置
+
+使用与管理台相同的主密钥和数据库，然后在本机终端输入登录账号和密码。
+
+```powershell
+python -m backend.manage_credentials --module aivalux --password-login --name "Aivalux" --database data/platform.db
+```
+
+命令会隐藏账号和密码的输入。保存后会显示凭据 ID。更新登录时在同一命令后加 `--replace ID`，可保留运行记录。
+
+常驻调度时分别设置签到和红包的时间。需要暂停一项任务时，只保留要启用的 `--daily` 选项。
+
+```powershell
+python -m backend.run_scheduler --database data/platform.db `
+  --daily mihoyo.game_checkin=07:15 `
+  --daily aivalux.daily_checkin=07:15 `
+  --daily aivalux.red_packet=09:30 --notify
+```
 
 ## 米游社二维码登录
 

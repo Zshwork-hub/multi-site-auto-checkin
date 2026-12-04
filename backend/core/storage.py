@@ -169,40 +169,64 @@ class SQLitePlatformStore:
     def save_manual_cookie(self, module_id: str, name: str, cookie: str) -> str:
         if not cookie.strip():
             raise ValueError("Cookie 不能为空")
+        return self._save_credential(module_id, name, "manual_cookie", cookie.strip())
+
+    def save_password(self, module_id: str, name: str, email: str, password: str) -> str:
+        return self._save_credential(module_id, name, "password", self._password_value(email, password))
+
+    @staticmethod
+    def _password_value(email: str, password: str) -> str:
+        if not email.strip() or not password:
+            raise ValueError("账号和密码必须同时填写")
+        return json.dumps({"email": email.strip(), "password": password})
+
+    def _save_credential(self, module_id: str, name: str, credential_type: str, value: str) -> str:
         credential_id = str(uuid.uuid4())
         now = datetime.now(timezone.utc).isoformat()
-        encrypted = self._cipher.encrypt(cookie.strip().encode("utf-8"))
+        encrypted = self._cipher.encrypt(value.encode("utf-8"))
         with self._connection() as connection:
             connection.execute(
                 """
                 INSERT INTO credentials
                     (id, module_id, name, credential_type, encrypted_value, created_at)
-                VALUES (?, ?, ?, 'manual_cookie', ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?)
                 """,
-                (credential_id, module_id, name.strip() or "手动账号", encrypted, now),
+                (credential_id, module_id, name.strip() or "手动账号", credential_type, encrypted, now),
             )
         return credential_id
 
     def get_credential(self, credential_id: str) -> dict[str, str]:
         with self._connection() as connection:
             row = connection.execute(
-                "SELECT module_id, encrypted_value FROM credentials WHERE id = ?",
+                "SELECT module_id, credential_type, encrypted_value FROM credentials WHERE id = ?",
                 (credential_id,),
             ).fetchone()
         if row is None:
             raise KeyError(f"凭据不存在：{credential_id}")
-        cookie = self._cipher.decrypt(bytes(row["encrypted_value"])).decode("utf-8")
-        return {"module_id": row["module_id"], "cookie": cookie}
+        value = self._credential_value(row)
+        return {"module_id": row["module_id"], **value}
+
+    def _credential_value(self, row: sqlite3.Row) -> dict[str, str]:
+        value = self._cipher.decrypt(row["encrypted_value"]).decode("utf-8")
+        if row["credential_type"] == "password":
+            return json.loads(value)
+        return {"cookie": value}
 
     def replace_cookie(self, credential_id: str, module_id: str, cookie: str) -> None:
         if not cookie.strip():
             raise ValueError("Cookie 不能为空")
-        encrypted = self._cipher.encrypt(cookie.strip().encode("utf-8"))
+        self._replace_credential(credential_id, module_id, "manual_cookie", cookie.strip())
+
+    def replace_password(self, credential_id: str, module_id: str, email: str, password: str) -> None:
+        self._replace_credential(credential_id, module_id, "password", self._password_value(email, password))
+
+    def _replace_credential(self, credential_id: str, module_id: str, credential_type: str, value: str) -> None:
+        encrypted = self._cipher.encrypt(value.encode("utf-8"))
         with self._connection() as connection:
             cursor = connection.execute(
                 "UPDATE credentials SET encrypted_value = ? "
-                "WHERE id = ? AND module_id = ? AND status = 'active'",
-                (encrypted, credential_id, module_id),
+                "WHERE id = ? AND module_id = ? AND credential_type = ? AND status = 'active'",
+                (encrypted, credential_id, module_id, credential_type),
             )
             if cursor.rowcount != 1:
                 raise KeyError("找不到可更新的账号")
@@ -236,23 +260,22 @@ class SQLitePlatformStore:
         accounts: list[AccountProfile],
         *,
         complete: bool = True,
-        expected_cookie: str | None = None,
+        expected_credential: dict[str, str] | None = None,
     ) -> list[AccountProfile]:
         """用本次查询的角色更新显示列表，保留历史角色的 ID。"""
         now = datetime.now(timezone.utc).isoformat()
         saved_accounts: dict[str, AccountProfile] = {}
         with self._connection() as connection:
-            if expected_cookie is not None:
+            if expected_credential is not None:
                 # 查询游戏角色期间可能另有进程更新凭据，校验和写入在同一事务内执行。
                 connection.execute("BEGIN IMMEDIATE")
                 credential = connection.execute(
-                    "SELECT encrypted_value FROM credentials WHERE id = ? AND status = 'active'",
+                    "SELECT credential_type, encrypted_value FROM credentials WHERE id = ? AND status = 'active'",
                     (credential_id,),
                 ).fetchone()
                 if credential is None:
                     raise CredentialChanged("登录已更新，请重新查询角色")
-                current_cookie = self._cipher.decrypt(credential["encrypted_value"]).decode("utf-8")
-                if current_cookie != expected_cookie:
+                if self._credential_value(credential) != expected_credential:
                     raise CredentialChanged("登录已更新，请重新查询角色")
             if complete:
                 connection.execute(

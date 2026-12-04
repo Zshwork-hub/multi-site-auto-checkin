@@ -223,10 +223,12 @@ def _reward_text(data: dict[str, Any]) -> str:
     return "奖励已到账"
 
 
-def _red_packet_result(
+def claim_red_packet(
     session: requests.Session,
     tokens: AuthTokens,
     status_data: dict[str, Any],
+    *,
+    wait_before_open: bool = False,
 ) -> tuple[bool, str]:
     red_packet = status_data.get("red_packet")
     if not isinstance(red_packet, dict):
@@ -235,19 +237,16 @@ def _red_packet_result(
         return True, "今日红包已领取"
     if red_packet.get("can_claim") is not True:
         # GitHub Actions 可能在 09:30 前启动；签到完成后等待红包窗口开放。
-        wait_enabled = os.getenv("AIVALUX_WAIT_FOR_RED_PACKET", "").strip().lower() in {
-            "1", "true", "yes"
-        }
         now = datetime.now(SHANGHAI_TZ)
         opening = now.replace(hour=9, minute=30, second=0, microsecond=0)
-        if wait_enabled and red_packet.get("phase") == "closed" and now < opening:
+        if wait_before_open and red_packet.get("phase") == "closed" and now < opening:
             seconds = max(1, int((opening - now).total_seconds()))
             LOGGER.info("[Aivalux] 红包尚未开放，将等待至北京时间 09:30（约 %d 秒）", seconds)
             time.sleep(seconds)
             refreshed = _request(session, tokens, "GET", STATUS_URL)
             refreshed_data = refreshed.get("data")
             if isinstance(refreshed_data, dict):
-                return _red_packet_result(session, tokens, refreshed_data)
+                return claim_red_packet(session, tokens, refreshed_data)
         phase = safe_message(red_packet.get("phase") or "当前不可领取", limit=50)
         return True, f"红包不可领取（{phase}），已跳过"
     try:
@@ -259,6 +258,37 @@ def _red_packet_result(
     result = payload.get("data") if isinstance(payload.get("data"), dict) else {}
     prefix = "今日红包已领取" if result.get("already_claimed") else "红包领取成功"
     return True, f"{prefix}，{_reward_text(result)}"
+
+
+def open_session(cookie: str = "") -> requests.Session:
+    session = requests.Session()
+    session.headers.update({
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+                      "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36",
+        "Origin": SITE_ORIGIN,
+        "Referer": CHECKIN_PAGE_URL,
+    })
+    if cookie:
+        session.headers["Cookie"] = cookie
+    return session
+
+
+def get_status(session: requests.Session, tokens: AuthTokens) -> dict[str, Any]:
+    data = _request(session, tokens, "GET", STATUS_URL).get("data")
+    if not isinstance(data, dict):
+        raise AivaluxError("状态接口 data 字段格式错误")
+    return data
+
+
+def check_in(session: requests.Session, tokens: AuthTokens, status: dict[str, Any]) -> tuple[str, bool]:
+    today = status.get("today") if isinstance(status.get("today"), dict) else {}
+    if today.get("checked_in"):
+        return f"今日已签到，{_reward_text(today)}", False
+    result = _request(session, tokens, "POST", CHECKIN_URL, json_body={}).get("data")
+    if not isinstance(result, dict):
+        raise AivaluxError("签到接口 data 字段格式错误")
+    prefix = "今日已签到" if result.get("already_checked_in") else "签到成功"
+    return f"{prefix}，{_reward_text(result)}", True
 
 
 def sign_aivalux() -> tuple[bool, str]:
@@ -278,36 +308,16 @@ def sign_aivalux() -> tuple[bool, str]:
     if not access_token and not refresh_token and not email:
         return True, "未配置 Aivalux 凭据，已跳过"
     tokens = AuthTokens(access_token, refresh_token, email, password)
-    with requests.Session() as session:
-        session.headers.update(
-            {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-             "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36",
-             "Origin": SITE_ORIGIN,
-             "Referer": CHECKIN_PAGE_URL,
-            }
-        )
-        if cookie:
-            session.headers["Cookie"] = cookie
+    with open_session(cookie) as session:
         try:
-            status_payload = _request(session, tokens, "GET", STATUS_URL)
-            status_data = status_payload.get("data")
-            if not isinstance(status_data, dict):
-                raise AivaluxError("状态接口 data 字段格式错误")
-            today = status_data.get("today") if isinstance(status_data.get("today"), dict) else {}
-            if today.get("checked_in"):
-                checkin_message = f"今日已签到，{_reward_text(today)}"
-            else:
-                checkin_payload = _request(session, tokens, "POST", CHECKIN_URL, json_body={})
-                result = checkin_payload.get("data")
-                if not isinstance(result, dict):
-                    raise AivaluxError("签到接口 data 字段格式错误")
-                prefix = "今日已签到" if result.get("already_checked_in") else "签到成功"
-                checkin_message = f"{prefix}，{_reward_text(result)}"
-                status_payload = _request(session, tokens, "GET", STATUS_URL)
-                status_data = status_payload.get("data")
-                if not isinstance(status_data, dict):
-                    raise AivaluxError("签到后状态接口 data 字段格式错误")
-            red_packet_ok, red_packet_message = _red_packet_result(session, tokens, status_data)
+            status_data = get_status(session, tokens)
+            checkin_message, submitted = check_in(session, tokens, status_data)
+            if submitted:
+                status_data = get_status(session, tokens)
+            wait_enabled = os.getenv("AIVALUX_WAIT_FOR_RED_PACKET", "").strip().lower() in {"1", "true", "yes"}
+            red_packet_ok, red_packet_message = claim_red_packet(
+                session, tokens, status_data, wait_before_open=wait_enabled
+            )
             auth_message = "；已使用账号密码重新登录" if tokens.logged_in else (
                 "；登录状态已自动刷新" if tokens.refreshed else ""
             )

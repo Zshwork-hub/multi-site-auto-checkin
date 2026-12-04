@@ -1,10 +1,20 @@
 from __future__ import annotations
 
 import os
+import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import Mock, patch
 
 import requests
+from cryptography.fernet import Fernet
+
+from backend.core.executor import TaskExecutor
+from backend.core.scheduler import TaskScheduler
+from backend.core.storage import SQLitePlatformStore
+from backend.modules.aivalux import CHECKIN_TASK, RED_PACKET_TASK
+from backend.modules.registry import build_registry
+from backend.notification import notify_run
 
 from signers.aivalux import (
     CHECKIN_URL,
@@ -29,6 +39,46 @@ def response(status: int, payload: dict) -> Mock:
 
 
 class AivaluxTests(unittest.TestCase):
+    @patch("backend.notification.push_message", return_value=(True, "sent"))
+    @patch("signers.aivalux.requests.Session")
+    def test_platform_runs_daily_and_red_packet_independently(self, session_factory, push) -> None:
+        session = session_factory.return_value.__enter__.return_value
+        session.post.return_value = response(200, {"code": 0, "data": {"access_token": "fixture-token"}})
+        session.request.side_effect = [
+            response(200, {"ok": True, "data": {
+                "today": {"checked_in": False}, "red_packet": {"can_claim": True},
+            }}),
+            response(200, {"ok": True, "data": {"reward_choice": {"kind": "points", "quantity": 3}}}),
+            response(200, {"ok": True, "data": {
+                "today": {"checked_in": False}, "red_packet": {"can_claim": True},
+            }}),
+            response(200, {"ok": True, "data": {"reward_choice": {"kind": "points", "quantity": 2}}}),
+        ]
+        with tempfile.TemporaryDirectory() as directory:
+            database = Path(directory) / "platform.db"
+            store = SQLitePlatformStore(database, Fernet.generate_key())
+            credential_id = store.save_password("aivalux", "测试账号", "test@example.com", "fixture-password")
+            scheduler = TaskScheduler(TaskExecutor(store, build_registry()), notify=notify_run)
+            scheduler.add_daily_task(CHECKIN_TASK, 7, 15)
+            scheduler.add_daily_task(RED_PACKET_TASK, 9, 30)
+            daily = scheduler.scheduler.get_job(CHECKIN_TASK)
+            red_packet = scheduler.scheduler.get_job(RED_PACKET_TASK)
+            self.assertEqual(str(red_packet.trigger.timezone), "Asia/Shanghai")
+            self.assertIn("hour='9', minute='30'", str(red_packet.trigger))
+            self.assertEqual(daily.func(*daily.args).status, "success")
+            self.assertEqual(red_packet.func(*red_packet.args).status, "success")
+            self.assertEqual(len(store.list_runs()), 2)
+            self.assertNotIn(b"fixture-password", database.read_bytes())
+            store.replace_password(credential_id, "aivalux", "test@example.com", "fixture-updated")
+            self.assertEqual(len(store.list_credentials()), 1)
+            self.assertEqual(len(store.list_runs()), 2)
+        self.assertEqual([call.args[:2] for call in session.request.call_args_list], [
+            ("GET", STATUS_URL), ("POST", CHECKIN_URL), ("GET", STATUS_URL), ("POST", RED_PACKET_URL),
+        ])
+        self.assertEqual(push.call_count, 2)
+        self.assertIn("红包领取成功", push.call_args.args[0])
+        self.assertNotIn("fixture-password", str(push.call_args_list))
+
     @patch.dict(os.environ, {}, clear=True)
     def test_missing_tokens_is_safe_skip(self) -> None:
         self.assertEqual(sign_aivalux(), (True, "未配置 Aivalux 凭据，已跳过"))

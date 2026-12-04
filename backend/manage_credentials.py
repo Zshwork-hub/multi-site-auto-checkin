@@ -15,10 +15,12 @@ from .core.storage import SQLitePlatformStore
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="保存签到模块的手动 Cookie")
+    parser = argparse.ArgumentParser(description="在本机加密保存签到模块的登录凭据")
     parser.add_argument("--module", default="mihoyo", help="模块 ID")
     parser.add_argument("--name", default="手动账号", help="账号显示名称")
     parser.add_argument("--database", default="data/platform.db", help="SQLite 文件路径")
+    parser.add_argument("--password-login", action="store_true", help="输入账号和密码")
+    parser.add_argument("--replace", metavar="ID", help="更新指定凭据，保留运行记录")
     args = parser.parse_args()
 
     master_key = os.getenv("PLATFORM_MASTER_KEY", "").strip().encode("ascii")
@@ -29,9 +31,24 @@ def main() -> int:
     except Exception as exc:
         raise SystemExit("PLATFORM_MASTER_KEY 不是有效的 Fernet 密钥") from exc
 
-    cookie = getpass.getpass("Cookie（不会回显）：")
     store = SQLitePlatformStore(args.database, master_key)
-    credential_id = store.save_manual_cookie(args.module, args.name, cookie)
+    credential_id = args.replace
+    try:
+        if args.password_login:
+            email = getpass.getpass("登录账号（不会回显）：")
+            password = getpass.getpass("密码（不会回显）：")
+            if credential_id:
+                store.replace_password(credential_id, args.module, email, password)
+            else:
+                credential_id = store.save_password(args.module, args.name, email, password)
+        else:
+            cookie = getpass.getpass("Cookie（不会回显）：")
+            if credential_id:
+                store.replace_cookie(credential_id, args.module, cookie)
+            else:
+                credential_id = store.save_manual_cookie(args.module, args.name, cookie)
+    except (ValueError, KeyError) as exc:
+        raise SystemExit(str(exc)) from None
     print(f"凭据已加密保存，ID：{credential_id}")
     return 0
 

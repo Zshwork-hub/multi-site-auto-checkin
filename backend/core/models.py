@@ -17,6 +17,7 @@ class ModuleManifest:
     display_name: str
     version: str = "0.1.0"
     credential_types: tuple[str, ...] = ("manual_cookie",)
+    account_unit: str = "账号"
 
 
 @dataclass(frozen=True)
