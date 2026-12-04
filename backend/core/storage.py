@@ -15,10 +15,6 @@ from cryptography.fernet import Fernet
 from .models import AccountProfile, RunRecord, TaskItemResult
 
 
-def _iso(value: datetime | None) -> str | None:
-    return value.isoformat() if value else None
-
-
 class CredentialChanged(ValueError):
     """角色查询期间凭据已被更新。"""
 
