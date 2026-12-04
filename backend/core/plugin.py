@@ -10,6 +10,18 @@ from .models import AccountProfile, ModuleManifest, TaskDefinition, TaskResult
 Credential = Mapping[str, str]
 
 
+class CredentialRejected(ValueError):
+    """站点拒绝了登录凭据。"""
+
+
+class PartialDiscovery(ValueError):
+    """部分查询失败，同时保留已确认的角色。"""
+
+    def __init__(self, accounts: list[AccountProfile], message: str) -> None:
+        super().__init__(message)
+        self.accounts = accounts
+
+
 class CheckinModule(Protocol):
     """核心调度器依赖的最小模块接口。"""
 

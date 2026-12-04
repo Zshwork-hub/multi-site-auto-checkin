@@ -9,7 +9,7 @@ import requests
 from cryptography.fernet import Fernet
 
 from backend.core.storage import SQLitePlatformStore
-from backend.modules.mihoyo.qr_login import MiHoYoQRLoginService
+from backend.modules.mihoyo.qr_login import MiHoYoQRLoginService, QRLoginError
 
 
 class FakeResponse:
@@ -68,6 +68,31 @@ class QRLoginTests(unittest.TestCase):
             service._sessions[started.session_id].expires_at = 0
             status = service.poll(started.session_id)
             self.assertEqual(status.status, "Expired")
+            self.assertTrue(session.closed)
+
+    @patch.object(MiHoYoQRLoginService, "_qr_png_base64", return_value="cG5n")
+    def test_qr_confirmation_replaces_login_without_duplicate(self, _qr_png) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            store = SQLitePlatformStore(Path(directory) / "platform.db", Fernet.generate_key())
+            credential_id = store.save_manual_cookie("mihoyo", "主账号", "ltoken_v2=old-fixture")
+            service = MiHoYoQRLoginService(store, session_factory=FakeSession)
+            started = service.start(replace_id=credential_id)
+            result = service.poll(started.session_id)
+            self.assertEqual(result.credential_id, credential_id)
+            self.assertEqual(store.get_credential(credential_id)["cookie"], "ltoken_v2=secret-token")
+            self.assertEqual(len(store.list_credentials()), 1)
+
+    @patch.object(MiHoYoQRLoginService, "_qr_png_base64", return_value="cG5n")
+    def test_qr_error_does_not_echo_upstream_message(self, _qr_png) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            store = SQLitePlatformStore(Path(directory) / "platform.db", Fernet.generate_key())
+            session = FakeSession()
+            service = MiHoYoQRLoginService(store, session_factory=lambda: session)
+            started = service.start()
+            with patch.object(session, "post", return_value=FakeResponse({"retcode": -1, "message": "fixture-secret"})):
+                with self.assertRaisesRegex(QRLoginError, "无法确认二维码状态") as error:
+                    service.poll(started.session_id)
+            self.assertNotIn("fixture-secret", str(error.exception))
             self.assertTrue(session.closed)
 
 

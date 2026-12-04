@@ -1,16 +1,37 @@
-"""平台二维码登录 HTTP API。"""
+"""提供本地签到管理台和 HTTP API。"""
 
 from __future__ import annotations
 
 import os
-from typing import Any
+from pathlib import Path
+from threading import Lock
+from typing import Any, Optional, Union
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.middleware.trustedhost import TrustedHostMiddleware
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field, SecretStr
 
-from backend.core.storage import SQLitePlatformStore
 from backend.core.executor import TaskExecutor
+from backend.core.plugin import CredentialRejected, PartialDiscovery
+from backend.core.storage import CredentialChanged, SQLitePlatformStore
 from backend.modules.registry import build_registry
 from backend.modules.mihoyo.qr_login import MiHoYoQRLoginService, QRLoginError
+
+
+STATIC_DIR = Path(__file__).with_name("static")
+
+
+class CookieInput(BaseModel):
+    name: str = Field(default="米游社账号", max_length=80)
+    cookie: SecretStr
+
+
+class QRLoginInput(BaseModel):
+    name: str = Field(default="", max_length=80)
+    credential_id: str = Field(default="", max_length=64)
 
 
 def create_app(
@@ -19,16 +40,63 @@ def create_app(
     executor: TaskExecutor | None = None,
 ) -> FastAPI:
     app = FastAPI(title="个人签到平台", version="0.1.0")
-    services = qr_services or {}
-    if not services and store is None and executor is None:
+    services = dict(qr_services or {})
+    if store is None and executor is not None:
+        store = executor.store
+    if qr_services is None and store is None:
         master_key = os.getenv("PLATFORM_MASTER_KEY", "").strip().encode("ascii")
         if not master_key:
             raise RuntimeError("请设置 PLATFORM_MASTER_KEY")
         database = os.getenv("PLATFORM_DATABASE", "data/platform.db")
         store = SQLitePlatformStore(database, master_key)
+    if qr_services is None and store is not None:
         services["mihoyo"] = MiHoYoQRLoginService(store)
     if executor is None and store is not None:
         executor = TaskExecutor(store, build_registry())
+    qr_lock = Lock()
+    execution_lock = Lock()
+
+    app.mount("/assets", StaticFiles(directory=STATIC_DIR), name="assets")
+
+    @app.middleware("http")
+    async def protect_local_api(request: Request, call_next):
+        is_api = request.url.path.startswith("/api/")
+        if is_api:
+            origin = request.headers.get("origin")
+            expected_origin = f"{request.url.scheme}://{request.url.netloc}"
+            if (origin and origin != expected_origin) or request.headers.get("sec-fetch-site") == "cross-site":
+                return JSONResponse({"detail": "请在管理台页面内操作"}, status_code=403)
+        response = await call_next(request)
+        if is_api:
+            response.headers["Cache-Control"] = "no-store"
+        return response
+
+    app.add_middleware(TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1"])
+
+    @app.exception_handler(RequestValidationError)
+    async def invalid_request(_request: Request, _error: RequestValidationError):
+        return JSONResponse({"detail": "输入格式不正确"}, status_code=422)
+
+    @app.get("/", include_in_schema=False)
+    def dashboard() -> FileResponse:
+        return FileResponse(STATIC_DIR / "index.html", headers={
+            "Content-Security-Policy": "default-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'",
+            "Referrer-Policy": "no-referrer",
+        })
+
+    def require_store() -> SQLitePlatformStore:
+        if store is None:
+            raise HTTPException(status_code=503, detail="存储未初始化")
+        return store
+
+    def validated_cookie(payload: CookieInput) -> str:
+        cookie = payload.cookie.get_secret_value().strip().removeprefix("Cookie:").strip()
+        if (
+            not cookie or "=" not in cookie or len(cookie) > 16384
+            or any(not 32 <= ord(character) <= 126 for character in cookie)
+        ):
+            raise HTTPException(status_code=422, detail="请粘贴完整的单行 Cookie")
+        return cookie
 
     @app.get("/health")
     def health() -> dict[str, str]:
@@ -67,7 +135,7 @@ def create_app(
         return tasks
 
     @app.get("/api/accounts")
-    def list_accounts(module_id: str | None = None) -> list[dict[str, Any]]:
+    def list_accounts(module_id: Optional[str] = None) -> list[dict[str, Any]]:
         if store is None:
             return []
         return [
@@ -82,14 +150,58 @@ def create_app(
             for account in store.list_accounts(module_id)
         ]
 
-    @app.post("/api/tasks/{task_id:path}/run")
-    def run_task(task_id: str) -> dict[str, Any]:
+    @app.get("/api/credentials")
+    def list_credentials() -> list[dict[str, str]]:
+        return require_store().list_credentials()
+
+    @app.post("/api/modules/mihoyo/credentials", status_code=201)
+    def add_cookie(payload: CookieInput) -> dict[str, str]:
+        with execution_lock:
+            credential_id = require_store().save_manual_cookie(
+                "mihoyo", payload.name.strip() or "米游社账号", validated_cookie(payload)
+            )
+        return {"credential_id": credential_id}
+
+    @app.put("/api/modules/mihoyo/credentials/{credential_id}")
+    def update_cookie(credential_id: str, payload: CookieInput) -> dict[str, str]:
+        try:
+            with execution_lock:
+                require_store().replace_cookie(credential_id, "mihoyo", validated_cookie(payload))
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail="找不到可更新的米游社账号") from exc
+        return {"credential_id": credential_id}
+
+    @app.post("/api/credentials/{credential_id}/sync")
+    def sync_roles(credential_id: str) -> dict[str, Union[int, str]]:
         if executor is None:
             raise HTTPException(status_code=503, detail="执行器未初始化")
         try:
-            report = executor.execute_task(task_id)
+            with execution_lock:
+                profiles = executor.sync_credential_accounts(credential_id)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail="找不到该账号") from exc
+        except CredentialRejected as exc:
+            raise HTTPException(status_code=401, detail="登录已失效，请更新登录") from exc
+        except CredentialChanged as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except PartialDiscovery as exc:
+            return {"role_count": len(exc.accounts), "warning": str(exc)}
+        except Exception as exc:
+            raise HTTPException(status_code=502, detail="角色查询失败，请检查登录状态后重试") from exc
+        return {"role_count": len(profiles)}
+
+    @app.post("/api/tasks/{task_id:path}/run")
+    def run_task(task_id: str, credential_id: Optional[str] = None) -> dict[str, Any]:
+        if executor is None:
+            raise HTTPException(status_code=503, detail="执行器未初始化")
+        if not execution_lock.acquire(blocking=False):
+            raise HTTPException(status_code=409, detail="已有签到任务正在运行")
+        try:
+            report = executor.execute_task(task_id, credential_id=credential_id)
         except (KeyError, ValueError) as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
+            raise HTTPException(status_code=400, detail="找不到该签到任务或账号") from exc
+        finally:
+            execution_lock.release()
         return {
             "task_id": report.task_id,
             "status": report.status,
@@ -144,12 +256,18 @@ def create_app(
         }
 
     @app.post("/api/modules/{module_id}/qr/start")
-    def start_qr(module_id: str) -> dict[str, str]:
+    def start_qr(module_id: str, payload: Optional[QRLoginInput] = None) -> dict[str, str]:
         service = services.get(module_id)
         if service is None:
             raise HTTPException(status_code=404, detail="模块不支持二维码登录")
+        if payload and payload.credential_id and not any(
+            row["credential_id"] == payload.credential_id
+            for row in require_store().list_credentials(module_id)
+        ):
+            raise HTTPException(status_code=404, detail="找不到可更新的账号")
         try:
-            result = service.start()
+            with qr_lock:
+                result = service.start(payload.name.strip(), payload.credential_id) if payload else service.start()
         except QRLoginError as exc:
             raise HTTPException(status_code=502, detail=str(exc)) from exc
         return {
@@ -165,7 +283,8 @@ def create_app(
         if service is None:
             raise HTTPException(status_code=404, detail="模块不支持二维码登录")
         try:
-            result = service.poll(session_id)
+            with execution_lock, qr_lock:
+                result = service.poll(session_id)
         except QRLoginError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         response = {
@@ -182,7 +301,8 @@ def create_app(
         service = services.get(module_id)
         if service is None:
             raise HTTPException(status_code=404, detail="模块不支持二维码登录")
-        service.cancel(session_id)
+        with qr_lock:
+            service.cancel(session_id)
         return {"session_id": session_id, "status": "Cancelled", "message": "二维码会话已取消"}
 
     return app

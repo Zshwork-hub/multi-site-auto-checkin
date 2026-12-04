@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>个人签到台</title>
+  <link rel="stylesheet" href="/assets/styles.css">
+  <script src="/assets/app.js" defer></script>
+</head>
+<body>
+  <header class="masthead">
+    <div class="frame masthead-inner">
+      <a class="brand" href="/">个人签到台</a>
+      <nav aria-label="页面导航">
+        <a href="#accounts">账号</a>
+        <a href="#history">运行记录</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="frame">
+    <section id="accounts" aria-labelledby="accounts-title">
+      <div class="section-heading">
+        <div>
+          <h1 id="accounts-title">米游社账号</h1>
+          <p id="account-count" class="muted">正在读取账号…</p>
+        </div>
+        <div class="actions">
+          <button id="run-all" type="button" disabled>全部签到</button>
+          <button id="add-account" class="primary" type="button">添加米游社账号</button>
+        </div>
+      </div>
+      <p id="account-status" class="notice" role="status"></p>
+      <div id="run-result" class="panel run-result" hidden></div>
+      <div id="account-list" class="account-list" aria-busy="true"></div>
+    </section>
+
+    <section id="history" aria-labelledby="history-title">
+      <div class="section-heading history-heading">
+        <div>
+          <h2 id="history-title">运行记录</h2>
+          <p class="muted">最近 50 条 · 北京时间</p>
+        </div>
+        <button id="refresh-history" type="button">刷新记录</button>
+      </div>
+      <div id="run-list" class="panel" aria-live="polite" aria-busy="true"></div>
+    </section>
+  </main>
+
+  <dialog id="login-dialog" aria-labelledby="login-title">
+    <div class="dialog-heading">
+      <h2 id="login-title">添加米游社账号</h2>
+      <button id="close-login" type="button">关闭</button>
+    </div>
+    <label id="name-field" for="account-name">备注名称（选填）</label>
+    <input id="account-name" autocomplete="off" maxlength="80" placeholder="例如：我的主账号" autofocus>
+    <div class="actions login-methods" aria-label="登录方式" role="group">
+      <button id="qr-mode" type="button" aria-pressed="true">扫码登录</button>
+      <button id="cookie-mode" type="button" aria-pressed="false">粘贴 Cookie</button>
+    </div>
+    <div id="qr-panel" class="qr-panel">
+      <p id="qr-help" class="muted">用米游社 App 扫码，并在手机上确认登录。</p>
+      <img id="qr-image" width="208" height="208" alt="米游社登录二维码" hidden>
+      <button id="make-qr" class="primary" type="button">生成二维码</button>
+    </div>
+    <form id="cookie-panel" hidden>
+      <label for="cookie-value">完整 Cookie</label>
+      <textarea id="cookie-value" rows="4" maxlength="16400" required autocomplete="off" autocapitalize="off" spellcheck="false"></textarea>
+      <p class="muted">直接粘贴一整行。凭据会加密保存在本机。</p>
+      <button id="save-cookie" class="primary" type="submit">保存并查找角色</button>
+    </form>
+    <p id="login-status" class="notice" role="status"></p>
+  </dialog>
+
+  <dialog id="run-dialog" aria-labelledby="run-title">
+    <div class="dialog-heading">
+      <h2 id="run-title">签到详情</h2>
+      <form method="dialog"><button type="submit">关闭</button></form>
+    </div>
+    <div id="run-detail" aria-live="polite"></div>
+  </dialog>
+</body>
+</html>

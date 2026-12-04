@@ -19,6 +19,10 @@ def _iso(value: datetime | None) -> str | None:
     return value.isoformat() if value else None
 
 
+class CredentialChanged(ValueError):
+    """角色查询期间凭据已被更新。"""
+
+
 class SQLitePlatformStore:
     """保存账号元数据、凭据密文和任务运行记录。
 
@@ -194,6 +198,23 @@ class SQLitePlatformStore:
         cookie = self._cipher.decrypt(bytes(row["encrypted_value"])).decode("utf-8")
         return {"module_id": row["module_id"], "cookie": cookie}
 
+    def replace_cookie(self, credential_id: str, module_id: str, cookie: str) -> None:
+        if not cookie.strip():
+            raise ValueError("Cookie 不能为空")
+        encrypted = self._cipher.encrypt(cookie.strip().encode("utf-8"))
+        with self._connection() as connection:
+            cursor = connection.execute(
+                "UPDATE credentials SET encrypted_value = ? "
+                "WHERE id = ? AND module_id = ? AND status = 'active'",
+                (encrypted, credential_id, module_id),
+            )
+            if cursor.rowcount != 1:
+                raise KeyError("找不到可更新的账号")
+            connection.execute(
+                "UPDATE accounts SET status = 'inactive' WHERE credential_id = ?",
+                (credential_id,),
+            )
+
     def list_credentials(self, module_id: str | None = None) -> list[dict[str, str]]:
         query = "SELECT id, module_id, name, credential_type FROM credentials WHERE status = 'active'"
         params: tuple[Any, ...] = ()
@@ -213,9 +234,35 @@ class SQLitePlatformStore:
             for row in rows
         ]
 
-    def upsert_accounts(self, credential_id: str, accounts: list[AccountProfile]) -> None:
+    def upsert_accounts(
+        self,
+        credential_id: str,
+        accounts: list[AccountProfile],
+        *,
+        complete: bool = True,
+        expected_cookie: str | None = None,
+    ) -> list[AccountProfile]:
+        """用本次查询的角色更新显示列表，保留历史角色的 ID。"""
         now = datetime.now(timezone.utc).isoformat()
+        saved_accounts: dict[str, AccountProfile] = {}
         with self._connection() as connection:
+            if expected_cookie is not None:
+                # 查询游戏角色期间可能另有进程更新凭据，校验和写入在同一事务内执行。
+                connection.execute("BEGIN IMMEDIATE")
+                credential = connection.execute(
+                    "SELECT encrypted_value FROM credentials WHERE id = ? AND status = 'active'",
+                    (credential_id,),
+                ).fetchone()
+                if credential is None:
+                    raise CredentialChanged("登录已更新，请重新查询角色")
+                current_cookie = self._cipher.decrypt(credential["encrypted_value"]).decode("utf-8")
+                if current_cookie != expected_cookie:
+                    raise CredentialChanged("登录已更新，请重新查询角色")
+            if complete:
+                connection.execute(
+                    "UPDATE accounts SET status = 'inactive' WHERE credential_id = ? AND status = 'active'",
+                    (credential_id,),
+                )
             for account in accounts:
                 metadata = dict(account.metadata)
                 identity_key = self._account_identity(
@@ -245,6 +292,12 @@ class SQLitePlatformStore:
                         now,
                     ),
                 )
+                row = connection.execute("SELECT id FROM accounts WHERE identity_key = ?", (identity_key,)).fetchone()
+                saved_accounts[row["id"]] = AccountProfile(
+                    row["id"], account.module_id, account.name, account.external_uid,
+                    credential_id, metadata,
+                )
+        return list(saved_accounts.values())
 
     def list_accounts(self, module_id: str | None = None) -> list[AccountProfile]:
         query = "SELECT * FROM accounts WHERE status = 'active'"

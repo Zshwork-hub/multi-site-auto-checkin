@@ -6,9 +6,9 @@ import logging
 from dataclasses import dataclass
 
 from .models import AccountProfile, TaskItemResult, TaskResult
-from .plugin import Credential
+from .plugin import CheckinModule, CredentialRejected, PartialDiscovery
 from .registry import ModuleRegistry
-from .storage import SQLitePlatformStore
+from .storage import CredentialChanged, SQLitePlatformStore
 
 
 LOGGER = logging.getLogger("checkin.platform.executor")
@@ -47,63 +47,96 @@ class TaskExecutor:
         if credential_info is None:
             raise KeyError(f"凭据不存在：{credential_id}")
         module = self.registry.get(credential_info["module_id"])
-        credential = dict(self.store.get_credential(credential_id))
-        credential["credential_id"] = credential_id
+        credential = self._load_credential(credential_id)
+        return self._sync_accounts(module, credential_id, credential)
+
+    def _load_credential(self, credential_id: str) -> dict[str, str]:
+        return {**self.store.get_credential(credential_id), "credential_id": credential_id}
+
+    def _sync_accounts(
+        self, module: CheckinModule, credential_id: str, credential: dict[str, str]
+    ) -> list[AccountProfile]:
         valid, message = module.validate_credential(credential)
         if not valid:
-            raise ValueError(message)
-        accounts = module.discover_accounts(credential)
-        self.store.upsert_accounts(credential_id, accounts)
-        return accounts
+            raise CredentialRejected(message)
+        try:
+            accounts = module.discover_accounts(credential)
+        except PartialDiscovery as exc:
+            stored = self.store.upsert_accounts(
+                credential_id, exc.accounts, complete=False, expected_cookie=credential["cookie"]
+            )
+            raise PartialDiscovery(stored, str(exc)) from exc
+        return self.store.upsert_accounts(credential_id, accounts, expected_cookie=credential["cookie"])
 
-    def execute_account(self, task_id: str, account: AccountProfile) -> tuple[str, TaskResult]:
+    def execute_account(
+        self, task_id: str, account: AccountProfile, credential: dict[str, str] | None = None
+    ) -> tuple[str, TaskResult]:
         module = self._module_for_task(task_id)
-        credential = self.store.get_credential(account.credential_id)
-        credential["credential_id"] = account.credential_id
+        if credential is None:
+            credential = self._load_credential(account.credential_id)
         run_id = self.store.start_run(task_id, account.account_id)
         try:
             result = module.execute_task(task_id, account, credential)
-            self.store.finish_run(run_id, result.status, result.message, result.items)
-            return run_id, result
         except Exception as exc:
-            self.store.finish_run(run_id, "failed", str(exc))
-            raise
+            LOGGER.error("角色签到失败：%s", type(exc).__name__)
+            message = "执行签到时发生异常"
+            item = TaskItemResult("failed", message, str(account.metadata.get("game_name", "")), account.external_uid)
+            result = TaskResult("failed", message, (item,))
+        self.store.finish_run(run_id, result.status, result.message, result.items)
+        return run_id, result
 
-    def execute_task(self, task_id: str) -> ExecutionReport:
+    def execute_task(self, task_id: str, credential_id: str | None = None) -> ExecutionReport:
         module = self._module_for_task(task_id)
         module_id = module.get_manifest().module_id
-        discovery_errors: list[str] = []
-        synced_credentials: set[str] = set()
-        for credential in self.store.list_credentials(module_id):
-            try:
-                self.sync_credential_accounts(credential["credential_id"])
-                synced_credentials.add(credential["credential_id"])
-            except Exception as exc:
-                detail = f"{credential['name']}：{exc}"
-                discovery_errors.append(detail)
-                LOGGER.exception("账号同步失败：%s", detail)
-
-        accounts = [
-            account
-            for account in self.store.list_accounts(module_id)
-            if account.credential_id in synced_credentials
-        ]
+        failures: list[str] = []
         run_ids: list[str] = []
-        items: list[TaskItemResult] = []
-        failures = list(discovery_errors)
-        for account in accounts:
+        credentials = self.store.list_credentials(module_id)
+        if credential_id is not None:
+            credentials = [item for item in credentials if item["credential_id"] == credential_id]
+            if not credentials:
+                raise KeyError("找不到该任务的账号")
+        targets: list[tuple[AccountProfile, dict[str, str]]] = []
+        for info in credentials:
+            current_id = info["credential_id"]
             try:
-                run_id, result = self.execute_account(task_id, account)
+                credential = self._load_credential(current_id)
+                found = self._sync_accounts(module, current_id, credential)
+            except CredentialRejected:
+                status, message = "failed", "登录已失效，请更新登录"
+            except CredentialChanged as exc:
+                status, message = "failed", str(exc)
+            except PartialDiscovery as exc:
+                targets.extend((account, credential) for account in exc.accounts)
+                status, message = "failed", str(exc)
+            except Exception as exc:
+                LOGGER.error("账号同步失败：%s", type(exc).__name__)
+                status, message = "failed", "角色查询失败，请稍后重试"
+            else:
+                if found:
+                    targets.extend((account, credential) for account in found)
+                    continue
+                status, message = "skipped", "没有找到绑定的游戏角色"
+            detail = f"{info['name']}：{message}"
+            run_id = self.store.start_run(task_id, "")
+            self.store.finish_run(run_id, status, detail)
+            run_ids.append(run_id)
+            if status == "failed":
+                failures.append(detail)
+
+        items: list[TaskItemResult] = []
+        for account, credential in targets:
+            try:
+                run_id, result = self.execute_account(task_id, account, credential)
                 run_ids.append(run_id)
                 items.extend(result.items)
                 if result.status != "success":
                     failures.append(f"{account.name}：{result.message}")
             except Exception as exc:
-                failures.append(f"{account.name}：{exc}")
-                LOGGER.exception("任务执行失败：%s", account.name)
+                failures.append(f"{account.name}：执行签到时发生异常")
+                LOGGER.error("任务执行失败：%s", type(exc).__name__)
 
         if failures:
             return ExecutionReport(task_id, "failed", "；".join(failures), tuple(run_ids), tuple(items))
-        if not accounts:
+        if not targets:
             return ExecutionReport(task_id, "skipped", "没有发现可执行账号", tuple(run_ids), tuple(items))
-        return ExecutionReport(task_id, "success", f"完成 {len(accounts)} 个账号", tuple(run_ids), tuple(items))
+        return ExecutionReport(task_id, "success", f"完成 {len(targets)} 个游戏角色的签到", tuple(run_ids), tuple(items))

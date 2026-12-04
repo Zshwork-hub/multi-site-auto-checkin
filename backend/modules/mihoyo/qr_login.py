@@ -40,7 +40,8 @@ class QRLoginSession:
     expires_at: float
     http: requests.Session
     status: str = "Created"
-    credential_id: str = ""
+    account_name: str = ""
+    replace_id: str = ""
 
 
 @dataclass(frozen=True)
@@ -98,7 +99,7 @@ class MiHoYoQRLoginService:
         image.save(buffer, format="PNG")
         return base64.b64encode(buffer.getvalue()).decode("ascii")
 
-    def start(self) -> QRLoginStatus:
+    def start(self, account_name: str = "", replace_id: str = "") -> QRLoginStatus:
         self._cleanup_expired()
         if len(self._sessions) >= 20:
             raise QRLoginError("二维码登录会话过多，请稍后重试")
@@ -113,7 +114,7 @@ class MiHoYoQRLoginService:
             )
             payload = self._json(response)
             if payload.get("retcode") != 0 or not isinstance(payload.get("data"), dict):
-                raise QRLoginError(str(payload.get("message") or "创建二维码失败"))
+                raise QRLoginError("米游社暂时无法创建二维码，请稍后重试")
             data = payload["data"]
             login_url = data.get("url")
             ticket = data.get("ticket")
@@ -139,6 +140,8 @@ class MiHoYoQRLoginService:
                 created_at=now,
                 expires_at=now + self.ttl_seconds,
                 http=http,
+                account_name=account_name,
+                replace_id=replace_id,
             )
             return QRLoginStatus(
                 session_id=session_id,
@@ -158,8 +161,6 @@ class MiHoYoQRLoginService:
         if session is None:
             raise QRLoginError("二维码会话不存在或已结束")
         self._cleanup_expired(exclude={session_id})
-        if session.credential_id:
-            return QRLoginStatus(session_id, "Confirmed", "二维码登录已完成", session.credential_id)
         if time.time() >= session.expires_at:
             self._close(session_id)
             return QRLoginStatus(session_id, "Expired", "二维码已过期，请重新生成")
@@ -186,7 +187,8 @@ class MiHoYoQRLoginService:
             self._close(session_id)
             return QRLoginStatus(session_id, "Cancelled", "用户取消了二维码登录")
         if retcode != 0:
-            raise QRLoginError(str(payload.get("message") or "二维码状态查询失败"))
+            self._close(session_id)
+            raise QRLoginError("米游社无法确认二维码状态，请重新生成")
 
         data = payload.get("data") if isinstance(payload.get("data"), dict) else {}
         status = str(data.get("status") or "Created")
@@ -194,7 +196,7 @@ class MiHoYoQRLoginService:
         if status != "Confirmed":
             if status not in {"Created", "Scanned"}:
                 self._close(session_id)
-                raise QRLoginError(f"二维码返回未知状态：{status}")
+                raise QRLoginError("米游社返回未知二维码状态，请重新生成")
             message = "已扫码，请在米游社 App 确认登录" if status == "Scanned" else "等待扫码"
             return QRLoginStatus(session_id, status, message)
 
@@ -203,7 +205,13 @@ class MiHoYoQRLoginService:
             self._close(session_id)
             raise QRLoginError("登录已确认，但未获取到登录 Cookie")
         try:
-            credential_id = self.store.save_manual_cookie("mihoyo", account_name, cookie)
+            credential_id = session.replace_id
+            if credential_id:
+                self.store.replace_cookie(credential_id, "mihoyo", cookie)
+            else:
+                credential_id = self.store.save_manual_cookie(
+                    "mihoyo", session.account_name or account_name, cookie
+                )
         finally:
             self._close(session_id)
         return QRLoginStatus(session_id, "Confirmed", "二维码登录成功，凭据已加密保存", credential_id)

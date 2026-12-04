@@ -1,4 +1,4 @@
-# 平台核心第一阶段
+# 新版签到平台
 
 本阶段在 `platform-v2-foundation` 分支开发，现有 `main` 分支和 GitHub Actions 继续使用原签到入口。
 
@@ -19,7 +19,17 @@
 $env:PLATFORM_MASTER_KEY = (python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())")
 ```
 
-同一数据库后续读取凭据时必须使用同一主密钥。当前命令只负责保存凭据，账号发现和 Web 管理将在后续阶段接入。
+同一数据库在每次启动管理台、调度器或命令行工具时都需要使用同一主密钥。请将密钥保存在可信的密码管理器或部署环境中。
+
+## 本地管理台
+
+1. 在项目目录安装 `requirements.txt` 中的依赖。在 PowerShell 中设置已有的 `PLATFORM_MASTER_KEY`。首次使用时按上节生成并保存密钥。
+2. 运行 `python -m backend.web.server`，然后在同一台电脑上打开 [个人签到台](http://127.0.0.1:8000/)。管理台使用 `data/platform.db`，如需使用指定的数据库，启动前设置 `PLATFORM_DATABASE`。
+3. 点击「添加米游社账号」，输入可选备注。点击「生成二维码」，用米游社 App 扫码确认。也可以切到「粘贴 Cookie」，粘贴完整的单行 Cookie 后保存。
+4. 登录保存后会自动查询游戏角色。用「刷新角色」重新查询，用「更新登录」给已有账号替换登录凭据。历史签到记录会保留。
+5. 点击「签到此账号」或「全部签到」。结果会显示在页面上，也可在「运行记录」中查看每个角色的历史结果。
+
+管理台只接受本机访问。关闭管理台进程会结束正在进行的扫码会话，已保存的登录和历史记录仍保存在数据库中。日常定时任务由独立调度器执行。
 
 ## 保存手动 Cookie
 
@@ -28,8 +38,6 @@ python -m backend.manage_credentials --module mihoyo --name "米游社账号一"
 ```
 
 命令会隐藏输入内容。Cookie 加密后写入 SQLite，账号列表和运行记录不会包含 Cookie 原文。
-
-## 平台任务
 
 ## 手动运行任务
 

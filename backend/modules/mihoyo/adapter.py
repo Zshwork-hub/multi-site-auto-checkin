@@ -14,11 +14,12 @@ from backend.core.models import (
     TaskItemResult,
     TaskResult,
 )
+from backend.core.plugin import CredentialRejected, PartialDiscovery
 from signers.base import AccountSecret, DEFAULT_TIMEOUT
 from signers.mihoyo import (
+    REGION_NAMES,
     ROLE_URL,
     SUPPORTED_GAMES,
-    _api_error,
     _headers,
     _json,
     _sign_role,
@@ -58,6 +59,7 @@ class MiHoYoModule:
             raise ValueError("缺少 Cookie")
         credential_id = credential.get("credential_id", "")
         profiles: list[AccountProfile] = []
+        failed_games: list[str] = []
         with requests.Session() as session:
             for game in SUPPORTED_GAMES:
                 try:
@@ -68,10 +70,15 @@ class MiHoYoModule:
                         timeout=DEFAULT_TIMEOUT,
                     )
                     payload = _json(response)
+                    if payload.get("retcode") in {-100, -101}:
+                        raise CredentialRejected("米游社登录已失效，请更新登录")
                     if payload.get("retcode") != 0:
-                        raise ValueError(f"{game.name}获取角色失败（{_api_error(payload)}）")
+                        raise ValueError("角色接口拒绝请求")
                     data = payload.get("data") or {}
-                    for role in data.get("list") or []:
+                    roles = data.get("list", []) if isinstance(data, dict) else None
+                    if not isinstance(roles, list):
+                        raise ValueError("角色列表格式异常")
+                    for role in roles:
                         if not isinstance(role, dict):
                             continue
                         uid = str(role.get("game_uid") or "")
@@ -89,11 +96,17 @@ class MiHoYoModule:
                                     "game_biz": game.game_biz,
                                     "game_name": game.name,
                                     "region": region,
+                                    "region_name": str(role.get("region_name") or REGION_NAMES.get(region, region)),
                                 },
                             )
                         )
-                except (requests.RequestException, ValueError, TypeError, KeyError) as exc:
-                    LOGGER.warning("[%s] 账号发现失败，继续检查其他游戏：%s", game.name, exc)
+                except CredentialRejected:
+                    raise
+                except (requests.RequestException, ValueError, TypeError, KeyError):
+                    failed_games.append(game.name)
+                    LOGGER.warning("[%s] 账号发现失败，继续检查其他游戏", game.name)
+        if failed_games:
+            raise PartialDiscovery(profiles, f"以下游戏的角色查询失败：{'、'.join(failed_games)}")
         return profiles
 
     def execute_task(
