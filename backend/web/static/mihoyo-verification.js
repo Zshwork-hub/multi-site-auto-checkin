@@ -54,8 +54,14 @@ window.addEventListener("message", function initialize(event) {
         });
         captcha.onError((error) => fail("captcha", error));
         captcha.onSuccess(() => {
+          const result = captcha.getValidate();
+          if (!result) {
+            button.disabled = false;
+            notify("mihoyo-verification-error", { kind: "empty-result" });
+            return;
+          }
           button.disabled = true;
-          notify("mihoyo-verification-complete", captcha.getValidate());
+          notify("mihoyo-verification-complete", { result });
         });
         button.addEventListener("click", () => { if (v4) captcha.showCaptcha(); else captcha.verify(); });
       });

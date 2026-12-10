@@ -638,12 +638,15 @@ verificationFrame.addEventListener("load", () => {
 });
 window.addEventListener("message", (event) => {
   if (!login?.challenge || event.source !== verificationFrame.contentWindow || event.origin !== "null") return;
-  if (event.data?.type === "mihoyo-verification-complete" && event.data.result) {
-    submitMiHoYoLogin({ verification: event.data.result });
+  if (event.data?.type === "mihoyo-verification-complete" && event.data.details?.result) {
+    notice(loginStatus, "验证完成，正在向米游社提交…");
+    submitMiHoYoLogin({ verification: event.data.details.result });
   } else if (event.data?.type === "mihoyo-verification-error") {
     const details = event.data.details || {};
     const message = details.kind === "csp"
       ? `浏览器安全策略拦截了 ${details.host || "验证组件"}（${details.directive || "未知策略"}），请检查浏览器扩展或本机安全软件。`
+      : details.kind === "empty-result"
+        ? "图形验证没有返回有效结果，请重新打开并完成验证。"
       : details.kind === "script"
         ? "验证脚本无法从 Geetest 加载，请检查当前网络、浏览器扩展和本机安全软件。"
         : details.kind === "timeout"
