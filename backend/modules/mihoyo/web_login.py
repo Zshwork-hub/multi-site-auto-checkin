@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import logging
 import secrets
 import time
 from collections import deque
@@ -21,6 +22,9 @@ from genshin.models.auth.geetest import (
 from pydantic import ValidationError
 
 from backend.core.storage import SQLitePlatformStore
+
+
+LOGGER = logging.getLogger("checkin.platform.mihoyo.web_login")
 
 
 class WebLoginError(Exception):
@@ -138,13 +142,27 @@ class MiHoYoWebLogin:
             raise WebLoginError(400, "米游社拒绝登录，请确认账号和密码") from None
         except (errors.OTPRateLimited, errors.VerificationCodeRateLimited):
             raise WebLoginError(429, "米游社限制了验证码发送，请稍后重试") from None
+        except errors.GeetestFailed:
+            raise WebLoginError(400, "米游社未接受图形验证结果，请重新完成验证") from None
+        except errors.ActionInCooldown:
+            raise WebLoginError(429, "米游社暂时限制了此登录操作，请稍后重试") from None
+        except errors.AccountHasLocked:
+            raise WebLoginError(423, "米游社账号因登录尝试过多暂时锁定，请等待后重试") from None
+        except errors.AccountMuted:
+            raise WebLoginError(403, "米游社账号暂时无法登录，请稍后重试或使用扫码登录") from None
+        except errors.GenshinException as exc:
+            retcode = exc.retcode if type(exc.retcode) is int else 0
+            LOGGER.warning("米游社网页登录失败，SDK错误类型=%s，错误码=%s", type(exc).__name__, retcode)
+            code = f"，错误码 {retcode}" if retcode else ""
+            raise WebLoginError(502, f"米游社暂时无法完成登录{code}，请重试或使用扫码登录") from None
         except ValidationError:
             raise WebLoginError(502, "米游社返回了无法识别的登录凭据或验证数据") from None
         except KeyError:
             raise WebLoginError(409, "登录流程已变化，或要更新的绑定已不可用，请重新开始") from None
         except WebLoginError:
             raise
-        except Exception:
+        except Exception as exc:
+            LOGGER.warning("米游社网页登录发生未分类异常，类型=%s", type(exc).__name__)
             raise WebLoginError(502, "米游社暂时无法完成登录，请重试或使用扫码登录") from None
         finally:
             self.active.remove(owner)
