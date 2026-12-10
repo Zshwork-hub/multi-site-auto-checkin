@@ -1,6 +1,10 @@
 const button = document.getElementById("verify");
+let failed = false;
+const readyTimeout = window.setTimeout(() => notify("mihoyo-verification-error"), 15000);
 
 function notify(type, result) {
+  if (failed && type === "mihoyo-verification-error") return;
+  if (type === "mihoyo-verification-error") failed = true;
   parent.postMessage({ type, result }, location.origin);
 }
 
@@ -25,7 +29,11 @@ window.addEventListener("message", function initialize(event) {
       product: "bind", https: true, lang: "zh-cn" };
     try {
       init(options, (captcha) => {
-        captcha.onReady(() => { button.disabled = false; });
+        captcha.onReady(() => {
+          window.clearTimeout(readyTimeout);
+          button.disabled = false;
+          notify("mihoyo-verification-ready");
+        });
         captcha.onError(fail);
         captcha.onSuccess(() => {
           button.disabled = true;

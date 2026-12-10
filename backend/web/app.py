@@ -165,7 +165,7 @@ def create_app(
             "Content-Security-Policy": (
                 f"default-src 'none'; script-src 'self' {geetest}; connect-src {geetest}; frame-src {geetest}; "
                 f"img-src data: {geetest}; style-src 'unsafe-inline' {geetest}; "
-                "frame-ancestors 'self'; sandbox allow-scripts; base-uri 'none'; form-action 'none'"
+                "frame-ancestors 'self'; base-uri 'none'; form-action 'none'"
             ),
             "Referrer-Policy": "no-referrer",
         })

@@ -641,7 +641,9 @@ window.addEventListener("message", (event) => {
   if (event.data?.type === "mihoyo-verification-complete" && event.data.result) {
     submitMiHoYoLogin({ verification: event.data.result });
   } else if (event.data?.type === "mihoyo-verification-error") {
-    notice(loginStatus, "安全验证加载失败。请取消后重试，或使用扫码登录。", true);
+    notice(loginStatus, "安全验证加载失败，请取消后重试；也可以使用扫码登录。", true);
+  } else if (event.data?.type === "mihoyo-verification-ready") {
+    notice(loginStatus, "安全验证已就绪，请点击验证。" );
   }
 });
 
