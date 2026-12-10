@@ -1,0 +1,41 @@
+const button = document.getElementById("verify");
+
+function notify(type, result) {
+  parent.postMessage({ type, result }, location.origin);
+}
+
+window.addEventListener("message", function initialize(event) {
+  if (event.source !== parent || event.origin !== location.origin || event.data?.type !== "mihoyo-challenge") return;
+  window.removeEventListener("message", initialize);
+  const challenge = event.data.challenge;
+  const v4 = Boolean(challenge.captcha_id);
+  const script = document.createElement("script");
+  script.src = v4 ? "https://static.geetest.com/v4/gt4.js" : "https://static.geetest.com/static/js/gt.0.5.0.js";
+  const fail = () => notify("mihoyo-verification-error");
+  script.onerror = fail;
+  script.onload = () => {
+    const init = v4 ? window.initGeetest4 : window.initGeetest;
+    const options = v4 ? {
+      captchaId: challenge.captcha_id,
+      riskType: challenge.risk_type,
+      userInfo: JSON.stringify({ mmt_key: challenge.session_id }),
+      product: "bind",
+      language: "zho",
+    } : { gt: challenge.gt, challenge: challenge.challenge, new_captcha: challenge.new_captcha,
+      product: "bind", https: true, lang: "zh-cn" };
+    try {
+      init(options, (captcha) => {
+        captcha.onReady(() => { button.disabled = false; });
+        captcha.onError(fail);
+        captcha.onSuccess(() => {
+          button.disabled = true;
+          notify("mihoyo-verification-complete", captcha.getValidate());
+        });
+        button.addEventListener("click", () => { if (v4) captcha.showCaptcha(); else captcha.verify(); });
+      });
+    } catch {
+      fail();
+    }
+  };
+  document.head.append(script);
+});

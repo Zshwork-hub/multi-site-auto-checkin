@@ -409,16 +409,36 @@ function clearQr() {
   byId("make-qr").classList.add("primary");
 }
 
+const webLoginUrl = `${moduleUrl("mihoyo")}/web-login`;
+const verificationFrame = byId("mihoyo-verification-frame");
+const bindingModes = ["qr", "cookie", "sms", "mihoyo-password", "password"];
+
+function clearWebLogin() {
+  if (login.webSession) {
+    api(`${webLoginUrl}/${encodeURIComponent(login.webSession)}/cancel`, "POST").catch(() => {});
+  }
+  login.webSession = "";
+  login.challenge = null;
+  byId("mihoyo-verification").hidden = true;
+  verificationFrame.removeAttribute("src");
+  byId("mihoyo-code-field").hidden = true;
+  byId("mihoyo-code").disabled = true;
+  byId("mihoyo-mobile").readOnly = false;
+  byId("send-mihoyo-code").textContent = "发送验证码";
+  byId("sms-panel").reset();
+  byId("mihoyo-password-panel").reset();
+}
+
 function setMode(mode) {
   if (login.saving) return;
   clearQr();
+  clearWebLogin();
   cookieInput.value = "";
-  const qrMode = mode === "qr";
-  byId("qr-panel").hidden = !qrMode;
-  byId("cookie-panel").hidden = mode !== "cookie";
-  byId("password-panel").hidden = mode !== "password";
-  byId("qr-mode").setAttribute("aria-pressed", String(qrMode));
-  byId("cookie-mode").setAttribute("aria-pressed", String(!qrMode));
+  login.mode = mode;
+  bindingModes.forEach((key) => {
+    byId(`${key}-panel`).hidden = mode !== key;
+    byId(`${key}-mode`)?.setAttribute("aria-pressed", String(mode === key));
+  });
   notice(loginStatus, "");
 }
 
@@ -435,6 +455,8 @@ function openLogin(credential = null) {
     ? "password" : module.qr_login ? "qr" : "cookie";
   byId("qr-mode").hidden = mode === "password" || !module.qr_login;
   byId("cookie-mode").hidden = mode === "password";
+  byId("sms-mode").hidden = !module.web_login;
+  byId("mihoyo-password-mode").hidden = !module.web_login;
   setMode(mode);
   loginDialog.showModal();
 }
@@ -442,6 +464,7 @@ function openLogin(credential = null) {
 function closeLogin() {
   if (!login || login.saving) return;
   clearQr();
+  clearWebLogin();
   cookieInput.value = "";
   byId("password-panel").reset();
   login = null;
@@ -508,7 +531,7 @@ async function saveBinding(event) {
   const id = login.credential?.credential_id;
   const credentialUrl = `${moduleUrl(login.module.module_id)}/credentials`;
   const route = id ? `${credentialUrl}/${encodeURIComponent(id)}` : credentialUrl;
-  const controls = ["save-cookie", "save-password", "close-login", "qr-mode", "cookie-mode", "account-name",
+  const controls = ["save-cookie", "save-password", "close-login", "qr-mode", "cookie-mode", "sms-mode", "mihoyo-password-mode", "account-name",
     "cookie-value", "site-email", "site-password"];
   const data = { name: byId("account-name").value.trim() };
   if (event.currentTarget.id === "password-panel") {
@@ -535,12 +558,105 @@ async function saveBinding(event) {
   }
 }
 
+async function submitMiHoYoLogin({ restart = false, verification = null } = {}) {
+  if (!login || login.saving) return;
+  const sms = login.mode === "sms";
+  const account = byId(sms ? "mihoyo-mobile" : "mihoyo-username");
+  if (!account.reportValidity()) return;
+  const password = byId("mihoyo-password");
+  if (!sms && !password.reportValidity()) return;
+  const session = restart ? "" : login.webSession;
+  const code = byId("mihoyo-code");
+  if (session && sms && !verification && !code.reportValidity()) return;
+  const controls = loginDialog.querySelectorAll("button, input");
+  const disabled = Array.from(controls, (control) => control.disabled);
+  login.saving = true;
+  controls.forEach((control) => { control.disabled = true; });
+  notice(loginStatus, sms && (!session || verification) ? "正在请求短信验证码…" : "正在验证登录…");
+  let result;
+  let errorStatus;
+  try {
+    result = await api(session ? `${webLoginUrl}/${encodeURIComponent(session)}` : webLoginUrl, "POST", session ? {
+      password: sms ? "" : password.value,
+      code: sms && !verification ? code.value : "",
+      verification,
+    } : {
+      method: sms ? "sms" : "password",
+      account: account.value.trim(),
+      password: sms ? "" : password.value,
+      name: byId("account-name").value.trim(),
+      credential_id: login.credential?.credential_id || "",
+    });
+  } catch (error) {
+    errorStatus = error.status;
+    notice(loginStatus, error.message, true);
+  } finally {
+    login.saving = false;
+    controls.forEach((control, index) => { control.disabled = disabled[index]; });
+  }
+  if (!result) {
+    if (!sms || verification || [404, 409, 410].includes(errorStatus)) {
+      clearWebLogin();
+      byId(`${login.mode}-panel`).hidden = false;
+    } else {
+      code.value = "";
+    }
+    return;
+  }
+  if (result.status === "confirmed") {
+    login.webSession = "";
+    closeLogin();
+    await syncAccount(result.credential_id, true);
+    return;
+  }
+  login.webSession = result.session_id;
+  if (result.status === "verification") {
+    login.challenge = result.challenge;
+    byId(`${login.mode}-panel`).hidden = true;
+    byId("mihoyo-verification").hidden = false;
+    verificationFrame.src = "/mihoyo-verification";
+    notice(loginStatus, "请完成米游社安全验证。");
+    return;
+  }
+  login.challenge = null;
+  byId("mihoyo-verification").hidden = true;
+  verificationFrame.removeAttribute("src");
+  byId("sms-panel").hidden = false;
+  byId("mihoyo-code-field").hidden = false;
+  code.disabled = false;
+  byId("mihoyo-mobile").readOnly = true;
+  byId("send-mihoyo-code").textContent = "重新发送验证码";
+  code.value = "";
+  code.focus();
+  notice(loginStatus, "验证码已发送，请查看手机短信。");
+}
+
+verificationFrame.addEventListener("load", () => {
+  if (login?.challenge) {
+    verificationFrame.contentWindow.postMessage({ type: "mihoyo-challenge", challenge: login.challenge }, "*");
+  }
+});
+window.addEventListener("message", (event) => {
+  if (!login?.challenge || event.source !== verificationFrame.contentWindow || event.origin !== "null") return;
+  if (event.data?.type === "mihoyo-verification-complete" && event.data.result) {
+    submitMiHoYoLogin({ verification: event.data.result });
+  } else if (event.data?.type === "mihoyo-verification-error") {
+    notice(loginStatus, "安全验证加载失败。请取消后重试，或使用扫码登录。", true);
+  }
+});
+
 byId("add-account").addEventListener("click", () => openLogin());
 byId("run-all").addEventListener("click", () => runCheckin());
 byId("refresh-history").addEventListener("click", loadHistory);
 byId("close-login").addEventListener("click", closeLogin);
 byId("qr-mode").addEventListener("click", () => setMode("qr"));
 byId("cookie-mode").addEventListener("click", () => setMode("cookie"));
+byId("sms-mode").addEventListener("click", () => setMode("sms"));
+byId("mihoyo-password-mode").addEventListener("click", () => setMode("mihoyo-password"));
+byId("send-mihoyo-code").addEventListener("click", () => submitMiHoYoLogin({ restart: true }));
+byId("sms-panel").addEventListener("submit", (event) => { event.preventDefault(); submitMiHoYoLogin(); });
+byId("mihoyo-password-panel").addEventListener("submit", (event) => { event.preventDefault(); submitMiHoYoLogin(); });
+byId("cancel-mihoyo-verification").addEventListener("click", () => setMode(login.mode));
 byId("make-qr").addEventListener("click", generateQr);
 byId("cookie-panel").addEventListener("submit", saveBinding);
 byId("password-panel").addEventListener("submit", saveBinding);

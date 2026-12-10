@@ -112,6 +112,8 @@
     <input id="account-name" autocomplete="off" maxlength="80" autofocus>
     <div class="actions login-methods" aria-label="登录方式" role="group">
       <button id="qr-mode" type="button" aria-pressed="true">扫码登录</button>
+      <button id="sms-mode" type="button" aria-pressed="false" hidden>短信验证码</button>
+      <button id="mihoyo-password-mode" type="button" aria-pressed="false" hidden>账号密码</button>
       <button id="cookie-mode" type="button" aria-pressed="false">粘贴 Cookie</button>
     </div>
     <div id="qr-panel" class="qr-panel">
@@ -125,6 +127,28 @@
       <p class="muted">直接粘贴一整行。凭据会加密保存。</p>
       <button id="save-cookie" class="primary" type="submit">保存并查找角色</button>
     </form>
+    <form id="sms-panel" hidden>
+      <label for="mihoyo-mobile">中国大陆手机号</label>
+      <input id="mihoyo-mobile" type="tel" inputmode="tel" autocomplete="tel-national" maxlength="15" required>
+      <button id="send-mihoyo-code" type="button">发送验证码</button>
+      <div id="mihoyo-code-field" hidden>
+        <label for="mihoyo-code">短信验证码</label>
+        <input id="mihoyo-code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="[0-9]{6}" required disabled>
+        <button id="verify-mihoyo-code" class="primary" type="submit">验证并绑定</button>
+      </div>
+    </form>
+    <form id="mihoyo-password-panel" hidden>
+      <label for="mihoyo-username">米游社登录账号</label>
+      <input id="mihoyo-username" autocomplete="off" maxlength="254" required>
+      <label for="mihoyo-password">米游社密码</label>
+      <input id="mihoyo-password" type="password" autocomplete="off" maxlength="256" required>
+      <p class="muted">密码仅用于本次登录。登录凭据会加密保存。</p>
+      <button id="submit-mihoyo-password" class="primary" type="submit">登录并绑定</button>
+    </form>
+    <div id="mihoyo-verification" hidden>
+      <iframe id="mihoyo-verification-frame" title="米游社安全验证" sandbox="allow-scripts" referrerpolicy="no-referrer"></iframe>
+      <button id="cancel-mihoyo-verification" type="button">取消验证</button>
+    </div>
     <form id="password-panel" hidden>
       <label for="site-email">站点登录账号</label>
       <input id="site-email" required maxlength="254" autocomplete="off">

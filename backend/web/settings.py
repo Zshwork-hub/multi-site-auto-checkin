@@ -40,7 +40,8 @@ def settings_store(request: Request) -> PlatformSettings:
 
 @router.get("/api/catalog")
 def catalog(request: Request, user: User = Depends(current_user), settings: PlatformSettings = Depends(settings_store)):
-    return [{**module, "qr_login": module["module_id"] in request.app.state.qr_modules}
+    return [{**module, "qr_login": module["module_id"] in request.app.state.qr_modules,
+             "web_login": module["module_id"] == "mihoyo" and request.app.state.mihoyo_web_login}
             for module in settings.catalog(user)]
 
 

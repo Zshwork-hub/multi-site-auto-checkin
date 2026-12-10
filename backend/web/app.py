@@ -7,7 +7,7 @@ from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from threading import Lock
-from typing import Any, Optional, Union
+from typing import Any, Literal, Optional, Union
 
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
@@ -24,6 +24,7 @@ from backend.core.daily import DailyTasks, TaskBusy
 from backend.core.settings import BEIJING, PlatformSettings
 from backend.modules.registry import build_registry
 from backend.modules.mihoyo.qr_login import MiHoYoQRLoginService, QRLoginError
+from backend.modules.mihoyo.web_login import MiHoYoWebLogin, WebLoginError
 from .auth import current_user, owned_store, router as auth_router
 from .settings import router as settings_router
 
@@ -43,6 +44,18 @@ class QRLoginInput(BaseModel):
     credential_id: str = Field(default="", max_length=64)
 
 
+class MiHoYoLoginInput(QRLoginInput):
+    method: Literal["sms", "password"]
+    account: str = Field(min_length=1, max_length=254)
+    password: SecretStr = Field(default=SecretStr(""), max_length=256)
+
+
+class MiHoYoLoginCompletion(BaseModel):
+    password: SecretStr = Field(default=SecretStr(""), max_length=256)
+    code: SecretStr = Field(default=SecretStr(""), max_length=8)
+    verification: Optional[dict[str, str]] = Field(default=None, max_length=5)
+
+
 class BindingSettings(BaseModel):
     name: str = Field(min_length=1, max_length=80)
     enabled: bool
@@ -54,6 +67,7 @@ def create_app(
     executor: TaskExecutor | None = None,
     *,
     multiuser: bool | None = None,
+    mihoyo_login: MiHoYoWebLogin | None = None,
 ) -> FastAPI:
     services = dict(qr_services or {})
     if store is None and executor is not None:
@@ -68,6 +82,8 @@ def create_app(
         services["mihoyo"] = MiHoYoQRLoginService(store)
     if executor is None and store is not None:
         executor = TaskExecutor(store, build_registry())
+    if mihoyo_login is None and store is not None:
+        mihoyo_login = MiHoYoWebLogin()
     if multiuser is None:
         multiuser = os.getenv("PLATFORM_MULTIUSER") == "1"
     users = UserStore(store) if store is not None else None
@@ -99,6 +115,7 @@ def create_app(
     app.state.users = users
     app.state.settings = settings
     app.state.qr_modules = frozenset(services)
+    app.state.mihoyo_web_login = mihoyo_login is not None
     if multiuser:
         app.include_router(auth_router)
         app.include_router(settings_router)
@@ -138,6 +155,18 @@ def create_app(
     def dashboard() -> FileResponse:
         return FileResponse(STATIC_DIR / "index.html", headers={
             "Content-Security-Policy": "default-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'",
+            "Referrer-Policy": "no-referrer",
+        })
+
+    @app.get("/mihoyo-verification", include_in_schema=False)
+    def verification_frame() -> FileResponse:
+        geetest = "https://*.geetest.com https://*.geetest.cn https://*.geevisit.com https://*.geecdn.com"
+        return FileResponse(STATIC_DIR / "mihoyo-verification.html", headers={
+            "Content-Security-Policy": (
+                f"default-src 'none'; script-src 'self' {geetest}; connect-src {geetest}; frame-src {geetest}; "
+                f"img-src data: {geetest}; style-src 'unsafe-inline' {geetest}; "
+                "frame-ancestors 'self'; sandbox allow-scripts; base-uri 'none'; form-action 'none'"
+            ),
             "Referrer-Policy": "no-referrer",
         })
 
@@ -213,6 +242,7 @@ def create_app(
                 "credential_types": list(manifest.credential_types),
                 "account_unit": manifest.account_unit,
                 "qr_login": manifest.module_id in services,
+                "web_login": manifest.module_id == "mihoyo" and app.state.mihoyo_web_login,
             }
             for manifest in executor.registry.list_manifests()
         ]
@@ -427,6 +457,51 @@ def create_app(
         with qr_lock:
             service.cancel(session_id, owner_id=current.owner_id)
         return {"session_id": session_id, "status": "Cancelled", "message": "二维码会话已取消"}
+
+    def web_login_service(user) -> MiHoYoWebLogin:
+        available_module("mihoyo", user)
+        if mihoyo_login is None:
+            raise HTTPException(404, "米游社网页登录暂未开放")
+        return mihoyo_login
+
+    @app.post("/api/modules/mihoyo/web-login")
+    async def start_web_login(payload: MiHoYoLoginInput, current=storage_dependency, user=viewer_dependency):
+        service = web_login_service(user)
+        account = payload.account.strip()
+        password = payload.password.get_secret_value()
+        if payload.method == "sms":
+            account = account.removeprefix("+86").strip()
+            if len(account) != 11 or not account.isascii() or not account.isdecimal() or not account.startswith("1"):
+                raise HTTPException(422, "请输入中国大陆手机号")
+        elif not account or not password:
+            raise HTTPException(422, "请输入米游社账号和密码")
+        if payload.credential_id and not any(
+            row["credential_id"] == payload.credential_id for row in current.list_credentials("mihoyo")
+        ):
+            raise HTTPException(404, "找不到可更新的账号")
+        try:
+            return await service.start(current, payload.method, account, password, payload.name.strip(), payload.credential_id)
+        except WebLoginError as exc:
+            raise HTTPException(exc.status, str(exc)) from None
+
+    @app.post("/api/modules/mihoyo/web-login/{session_id}")
+    async def complete_web_login(session_id: str, payload: MiHoYoLoginCompletion, current=storage_dependency,
+                                 user=viewer_dependency):
+        service = web_login_service(user)
+        code = payload.code.get_secret_value().strip()
+        if code and (not code.isascii() or not code.isdecimal() or len(code) != 6):
+            raise HTTPException(422, "请输入 6 位短信验证码")
+        if payload.verification and any(len(key) > 32 or len(value) > 4096 for key, value in payload.verification.items()):
+            raise HTTPException(422, "安全验证数据格式不正确")
+        try:
+            return await service.complete(current, session_id, payload.password.get_secret_value(), code, payload.verification)
+        except WebLoginError as exc:
+            raise HTTPException(exc.status, str(exc)) from None
+
+    @app.post("/api/modules/mihoyo/web-login/{session_id}/cancel")
+    async def cancel_web_login(session_id: str, current=storage_dependency, user=viewer_dependency):
+        web_login_service(user).cancel(current.owner_id, session_id)
+        return {"status": "cancelled"}
 
     if not multiuser:
         app.add_api_route("/api/modules/{module_id}/qr/{session_id}", poll_qr, methods=["GET"])
