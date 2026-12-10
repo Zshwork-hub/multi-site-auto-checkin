@@ -39,7 +39,7 @@ window.addEventListener("message", function initialize(event) {
     const options = v4 ? {
       captchaId: challenge.captcha_id,
       riskType: challenge.risk_type,
-      userInfo: JSON.stringify({ mmt_key: challenge.session_id }),
+      userInfo: JSON.stringify({ session_id: challenge.session_id }),
       product: "bind",
       language: "zho",
       protocol: "https://",
