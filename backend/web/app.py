@@ -53,7 +53,7 @@ class MiHoYoLoginInput(QRLoginInput):
 class MiHoYoLoginCompletion(BaseModel):
     password: SecretStr = Field(default=SecretStr(""), max_length=256)
     code: SecretStr = Field(default=SecretStr(""), max_length=8)
-    verification: Optional[dict[str, str]] = Field(default=None, max_length=5)
+    verification: Any = None
 
 
 class BindingSettings(BaseModel):
@@ -491,10 +491,21 @@ def create_app(
         code = payload.code.get_secret_value().strip()
         if code and (not code.isascii() or not code.isdecimal() or len(code) != 6):
             raise HTTPException(422, "请输入 6 位短信验证码")
-        if payload.verification and any(len(key) > 32 or len(value) > 4096 for key, value in payload.verification.items()):
-            raise HTTPException(422, "安全验证数据格式不正确")
+        verification = payload.verification
+        if verification is not None and (
+            not isinstance(verification, dict)
+            or len(verification) > 8
+            or any(
+                not isinstance(key, str)
+                or len(key) > 64
+                or not isinstance(value, str)
+                or len(value) > 4096
+                for key, value in verification.items()
+            )
+        ):
+            raise HTTPException(422, "安全验证数据格式不符合预期，请重新完成图形验证")
         try:
-            return await service.complete(current, session_id, payload.password.get_secret_value(), code, payload.verification)
+            return await service.complete(current, session_id, payload.password.get_secret_value(), code, verification)
         except WebLoginError as exc:
             raise HTTPException(exc.status, str(exc)) from None
 

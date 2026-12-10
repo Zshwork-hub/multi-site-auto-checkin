@@ -160,6 +160,8 @@ class MiHoYoWebLogin:
             return await client._cn_web_login(session.account, password, mmt_result=result)
         if code:
             return await client._login_with_mobile_otp(session.account, code)
+        if challenge and "captcha_id" not in fields:
+            fields["captcha_id"] = challenge.captcha_id
         result = SessionMMTv4Result(session_id=challenge.session_id, **fields) if challenge else None
         return await client._send_mobile_otp(session.account, mmt_result=result)
 
