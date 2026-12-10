@@ -641,7 +641,15 @@ window.addEventListener("message", (event) => {
   if (event.data?.type === "mihoyo-verification-complete" && event.data.result) {
     submitMiHoYoLogin({ verification: event.data.result });
   } else if (event.data?.type === "mihoyo-verification-error") {
-    notice(loginStatus, "安全验证加载失败，请取消后重试；也可以使用扫码登录。", true);
+    const details = event.data.details || {};
+    const message = details.kind === "csp"
+      ? `浏览器安全策略拦截了 ${details.host || "验证组件"}（${details.directive || "未知策略"}），请检查浏览器扩展或本机安全软件。`
+      : details.kind === "script"
+        ? "验证脚本无法从 Geetest 加载，请检查当前网络、浏览器扩展和本机安全软件。"
+        : details.kind === "timeout"
+          ? "Geetest 没有在 15 秒内完成初始化。请检查网络是否能访问 Geetest 服务，再重试。"
+        : `Geetest 初始化失败${details.code ? `（错误码 ${details.code}）` : ""}，请取消后重试。`;
+    notice(loginStatus, message, true);
   } else if (event.data?.type === "mihoyo-verification-ready") {
     notice(loginStatus, "安全验证已就绪，请点击验证。" );
   }

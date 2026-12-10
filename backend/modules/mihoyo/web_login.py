@@ -117,7 +117,7 @@ class MiHoYoWebLogin:
                 raise WebLoginError(409, "登录会话已取消")
             if isinstance(result, (SessionMMT, SessionMMTv4)):
                 session.challenge = result
-                data = {"gt": result.gt, "challenge": result.challenge, "new_captcha": bool(result.new_captcha)} if isinstance(result, SessionMMT) else {
+                data = {"gt": result.gt, "challenge": result.challenge, "new_captcha": result.new_captcha} if isinstance(result, SessionMMT) else {
                     "captcha_id": result.captcha_id, "risk_type": result.risk_type, "session_id": result.session_id,
                 }
                 return {"session_id": session.id, "status": "verification", "challenge": data}
