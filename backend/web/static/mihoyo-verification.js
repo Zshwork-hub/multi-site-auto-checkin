@@ -42,6 +42,7 @@ window.addEventListener("message", function initialize(event) {
       userInfo: JSON.stringify({ mmt_key: challenge.session_id }),
       product: "bind",
       language: "zho",
+      protocol: "https://",
     } : { gt: challenge.gt, challenge: challenge.challenge, new_captcha: challenge.new_captcha,
       product: "bind", https: true, lang: "zh-cn" };
     try {
