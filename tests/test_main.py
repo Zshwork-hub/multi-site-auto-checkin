@@ -17,7 +17,9 @@ from signers.mihoyo import (
     HONKAI_IMPACT_2,
     HONKAI_IMPACT_3,
     TEARS_OF_THEMIS,
+    PETIT_PLANET,
     _headers,
+    _planet_activity_id,
     _request_error,
     _sign_game_account,
     _sign_role,
@@ -240,6 +242,7 @@ class MihoyoIsolationTests(unittest.TestCase):
             (False, []),
             (False, []),
             (False, []),
+            (True, [(True, "星布谷地已签到")]),
         ]
 
         with patch("signers.mihoyo._pause"):
@@ -250,12 +253,62 @@ class MihoyoIsolationTests(unittest.TestCase):
             [call.args[1] for call in sign_game.call_args_list],
             [
                 GENSHIN, HONKAI_STAR_RAIL, ZENLESS_ZONE_ZERO,
-                HONKAI_IMPACT_2, HONKAI_IMPACT_3, TEARS_OF_THEMIS,
+                HONKAI_IMPACT_2, HONKAI_IMPACT_3, TEARS_OF_THEMIS, PETIT_PLANET,
             ],
         )
         self.assertIn("原神已签到", message)
         self.assertIn("星铁已签到", message)
         self.assertIn("绝区零已签到", message)
+        self.assertIn("星布谷地已签到", message)
+
+    @patch("signers.mihoyo.requests.get")
+    def test_planet_activity_is_read_from_public_config(self, get: Mock) -> None:
+        response = get.return_value.__enter__.return_value
+        response.status_code = 200
+        response.iter_content.return_value = [
+            b'<script>window.__SIGNIN_CONFIG_CACHE__ = {"e202611241658231":{"biz":"hyg"},',
+            b'"e202311201442471":{"biz":"hk4e"}};</script>',
+        ]
+        self.assertEqual(_planet_activity_id(), "e202611241658231")
+        self.assertNotIn("headers", get.call_args.kwargs)
+        self.assertNotIn("cookies", get.call_args.kwargs)
+
+        response.iter_content.return_value = [
+            b'<script>window.__SIGNIN_CONFIG_CACHE__ = {"e202311201442471":{"biz":"hk4e"}};</script>',
+        ]
+        with self.assertRaises(ValueError):
+            _planet_activity_id()
+
+    @patch("signers.mihoyo._planet_activity_id", return_value="e202611241658231")
+    @patch("signers.mihoyo._pause")
+    @patch("signers.mihoyo._json")
+    def test_planet_checks_status_after_signing(self, parse_json: Mock, pause: Mock, activity: Mock) -> None:
+        account = types.SimpleNamespace(name="测试账号", value="fake-cookie")
+        role = {"game_uid": "123456789", "region": "prod_gf_cn", "nickname": "种星人"}
+        unsigned = {"retcode": 0, "data": {"is_sign": False, "total_sign_day": 0}}
+        accepted = {"retcode": 0, "data": {}}
+        for receipt, confirmation, expected, message in (
+            (accepted, {"retcode": 0, "data": {"is_sign": True}}, True, "获得 露芽×10"),
+            (accepted, unsigned, False, "尚未确认签到"),
+            ({"retcode": 0, "data": {"gt_result": {"is_risk": True}}}, None, False, "验证码"),
+        ):
+            with self.subTest(message=message):
+                session = Mock()
+                parse_json.side_effect = [unsigned, receipt, confirmation, {
+                    "retcode": 0, "data": {"awards": [{"name": "露芽", "cnt": 10}]},
+                }]
+                ok, detail = _sign_role(session, account, role, PETIT_PLANET)
+
+                self.assertEqual(ok, expected)
+                self.assertIn(message, detail)
+                self.assertEqual(session.post.call_args.args, (f"{PETIT_PLANET.sign_url}?lang=zh-cn",))
+                params = {"act_id": "e202611241658231", "uid": "123456789", "region": "prod_gf_cn"}
+                self.assertEqual(session.post.call_args.kwargs["json"], params)
+                self.assertEqual(session.post.call_args.kwargs["headers"]["x-rpc-signgame"], "hyg")
+                if confirmation is not None:
+                    self.assertEqual(session.get.call_args_list[1].kwargs["params"], params)
+                else:
+                    session.get.assert_called_once()
 
 
 class MihoyoContractTests(unittest.TestCase):
@@ -323,17 +376,19 @@ class MihoyoContractTests(unittest.TestCase):
 
     @patch("signers.mihoyo._json")
     @patch("signers.mihoyo.requests.Session")
-    def test_unbound_game_is_skipped(self, session_factory: Mock, parse_json: Mock) -> None:
+    @patch("signers.mihoyo._planet_activity_id")
+    def test_unbound_game_is_skipped(self, activity: Mock, session_factory: Mock, parse_json: Mock) -> None:
         session_factory.return_value.__enter__.return_value = Mock()
         parse_json.return_value = {"retcode": 0, "data": {"list": []}}
 
         found, results = _sign_game_account(
             types.SimpleNamespace(name="默认账号", value="fake-cookie"),
-            HONKAI_STAR_RAIL,
+            PETIT_PLANET,
         )
 
         self.assertFalse(found)
         self.assertEqual(results, [])
+        activity.assert_not_called()
 
     @patch("signers.mihoyo._sign_game_account")
     @patch("signers.mihoyo.get_account_secrets")
@@ -347,6 +402,7 @@ class MihoyoContractTests(unittest.TestCase):
             ValueError("角色查询失败"),
             (False, []),
             (True, [(True, "绝区零今日已签到")]),
+            (False, []),
             (False, []),
             (False, []),
             (False, []),

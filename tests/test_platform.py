@@ -3,6 +3,7 @@ from __future__ import annotations
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import Mock, patch
 
 from cryptography.fernet import Fernet
 
@@ -20,6 +21,44 @@ class PlatformCoreTests(unittest.TestCase):
         manifest = registry.get("mihoyo").get_manifest()
         self.assertEqual(manifest.display_name, "米游社")
         self.assertEqual(registry.get("mihoyo").list_tasks()[0].task_id, "mihoyo.game_checkin")
+
+    @patch("backend.modules.mihoyo.adapter.requests.Session")
+    @patch("backend.modules.mihoyo.adapter._sign_role", return_value=(True, "今日已签到"))
+    def test_mihoyo_detects_and_runs_all_roles_from_an_existing_binding(
+        self, sign_role: Mock, session_factory: Mock,
+    ) -> None:
+        roles = {
+            "hk4e_cn": [
+                {"game_uid": "100000001", "region": "cn_gf01"},
+                {"game_uid": "500000001", "region": "cn_qd01"},
+            ],
+            "hyg_cn": [{"game_uid": "100000001", "region": "prod_gf_cn"}],
+        }
+        session = session_factory.return_value.__enter__.return_value
+
+        def role_response(url, *, params, **kwargs):
+            response = Mock()
+            response.json.return_value = {
+                "retcode": 0, "data": {"list": roles.get(params["game_biz"], [])},
+            }
+            return response
+
+        session.get.side_effect = role_response
+        credential = {"credential_id": "existing-binding", "cookie": "fake-cookie"}
+        profiles = mihoyo_module.discover_accounts(credential)
+
+        self.assertEqual(
+            [(profile.metadata["game_name"], profile.metadata["region_name"]) for profile in profiles],
+            [("原神", "天空岛"), ("原神", "世界树"), ("星布谷地", "露卡之心")],
+        )
+        self.assertEqual(len({profile.account_id for profile in profiles}), 3)
+        for profile in profiles:
+            self.assertEqual(profile.credential_id, "existing-binding")
+            result = mihoyo_module.execute_task("mihoyo.game_checkin", profile, credential)
+            self.assertEqual(result.status, "success")
+        self.assertEqual([call.args[3].game_biz for call in sign_role.call_args_list], [
+            "hk4e_cn", "hk4e_cn", "hyg_cn",
+        ])
 
     def test_manual_cookie_is_encrypted_and_accounts_are_metadata_only(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

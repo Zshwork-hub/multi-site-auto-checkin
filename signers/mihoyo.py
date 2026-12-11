@@ -8,8 +8,10 @@ Cookie 通常会过期，请定期更新 GitHub Secret ``COOKIE_MIHOYO``。
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import random
+import re
 import string
 import time
 import uuid
@@ -25,6 +27,8 @@ ROLE_URL = "https://api-takumi.mihoyo.com/binding/api/getUserGameRolesByCookie"
 APP_VERSION = "2.109.0"
 CLIENT_TYPE = "5"
 DS_SALT = "d9200c846b10886e8c874fc33c8f308b"
+PLANET_SIGN_PAGE = "https://act.mihoyo.com/planet/community/signin/index.html"
+PLANET_CONFIG_MAX_BYTES = 256 * 1024
 
 
 def _request_error(exc: requests.RequestException) -> str:
@@ -122,6 +126,14 @@ TEARS_OF_THEMIS = GameConfig(
     api_base="https://api-takumi.mihoyo.com",
     api_path="/event/luna",
 )
+PETIT_PLANET = GameConfig(
+    name="星布谷地",
+    game_biz="hyg_cn",
+    act_id="",
+    api_base="https://api-takumi.mihoyo.com",
+    api_path="/event/luna/hyg",
+    signgame="hyg",
+)
 SUPPORTED_GAMES = (
     GENSHIN,
     HONKAI_STAR_RAIL,
@@ -129,10 +141,12 @@ SUPPORTED_GAMES = (
     HONKAI_IMPACT_2,
     HONKAI_IMPACT_3,
     TEARS_OF_THEMIS,
+    PETIT_PLANET,
 )
 REGION_NAMES = {
     "cn_gf01": "天空岛",
     "cn_qd01": "世界树",
+    "prod_gf_cn": "露卡之心",
 }
 
 
@@ -198,10 +212,37 @@ def _masked_label(account: AccountSecret, role: dict[str, Any], game: GameConfig
     return f"{game.name}/{account_name}/{nickname}({region}, UID {masked_uid})"
 
 
+def _planet_activity_id() -> str:
+    """从官方公开签到页读取当前活动编号，查询页面时无需发送账号凭据。"""
+    with requests.get(
+        PLANET_SIGN_PAGE, timeout=DEFAULT_TIMEOUT, stream=True, allow_redirects=False,
+    ) as response:
+        if response.status_code != 200:
+            raise ValueError("星布谷地签到页暂时不可用")
+        page = bytearray()
+        for chunk in response.iter_content(chunk_size=8192):
+            page.extend(chunk)
+            if len(page) > PLANET_CONFIG_MAX_BYTES:
+                raise ValueError("星布谷地签到页超出预期大小")
+    html = page.decode("utf-8")
+    assignments = list(re.finditer(r"window\.__SIGNIN_CONFIG_CACHE__\s*=\s*", html))
+    if len(assignments) == 1:
+        config, _ = json.JSONDecoder().raw_decode(html, assignments[0].end())
+        if isinstance(config, dict):
+            activities = [
+                activity for activity, entry in config.items()
+                if re.fullmatch(r"e[0-9]{15}", activity) and isinstance(entry, dict) and entry.get("biz") == "hyg"
+            ]
+            if len(activities) == 1:
+                return activities[0]
+    raise ValueError("无法识别星布谷地的当前签到活动")
+
+
 def _reward_text(
     session: requests.Session,
     account: AccountSecret,
     game: GameConfig,
+    act_id: str,
     reward_index: int,
 ) -> str:
     """尽力查询奖励；奖励接口失败不改变已完成的签到状态。"""
@@ -209,7 +250,7 @@ def _reward_text(
     home = _json(
         session.get(
             game.home_url,
-            params={"act_id": game.act_id},
+            params={"act_id": act_id},
             headers=_headers(account.value, game),
             timeout=DEFAULT_TIMEOUT,
         )
@@ -235,7 +276,12 @@ def _sign_role(
     region = safe_message(role.get("region", ""), limit=50)
     uid = str(role.get("game_uid", ""))
     label = _masked_label(account, role, game)
-    params = {"act_id": game.act_id, "region": region, "uid": uid}
+    planet = game == PETIT_PLANET
+    try:
+        act_id = _planet_activity_id() if planet else game.act_id
+    except (requests.RequestException, ValueError):
+        return False, f"{label}: 无法读取当前签到活动，请稍后重试"
+    params = {"act_id": act_id, "region": region, "uid": uid}
 
     info = _json(
         session.get(
@@ -252,21 +298,27 @@ def _sign_role(
         return False, f"{label}: 状态接口 data 字段格式错误"
     if info_data.get("first_bind"):
         return False, f"{label}: 首次绑定，请先在米游社 App 手动签到一次"
-    if info_data.get("is_sign"):
+    is_signed = info_data.get("is_sign")
+    if planet and not isinstance(is_signed, bool):
+        return False, f"{label}: 状态接口返回了未知状态"
+    if is_signed:
         return True, f"{label}: 今日已签到"
 
     total_sign_day = int(info_data.get("total_sign_day") or 0)
+    sign_url = f"{game.sign_url}?lang=zh-cn" if planet else game.sign_url
     _pause()
     result = _json(
         session.post(
-            game.sign_url,
-            json={"act_id": game.act_id, "region": region, "uid": uid},
+            sign_url,
+            json=params,
             headers=_headers(account.value, game),
             timeout=DEFAULT_TIMEOUT,
         )
     )
     if result.get("retcode") == -5003:
         return True, f"{label}: 今日已签到"
+    if planet and result.get("retcode") in (1034, 10035):
+        return False, f"{label}: 触发验证码，请在米游社 App 完成验证后重试"
     if result.get("retcode") != 0:
         return False, f"{label}: 签到失败（{_api_error(result)}）"
 
@@ -275,12 +327,30 @@ def _sign_role(
         return False, f"{label}: 签到接口 data 字段格式错误"
     if result_data.get("success") == 1:
         return False, f"{label}: 触发验证码，请在米游社 App 完成验证后重试"
-    if result_data.get("success") != 0:
+    if planet:
+        risk_detected = any(
+            isinstance(data, dict) and (
+                data.get("is_risk") in (1, "1")
+                or data.get("success") in (1, "1")
+                or data.get("risk_code") in (375, "375")
+            )
+            for data in (result_data, result_data.get("gt_result"))
+        )
+        if risk_detected:
+            return False, f"{label}: 触发验证码，请在米游社 App 完成验证后重试"
+        # 星布谷地的写入回执有时没有 success 字段，独立查询确认实际签到状态。
+        confirmation = _json(session.get(
+            game.info_url, params=params, headers=_headers(account.value, game), timeout=DEFAULT_TIMEOUT,
+        ))
+        signed = confirmation.get("data")
+        if confirmation.get("retcode") != 0 or not isinstance(signed, dict) or signed.get("is_sign") is not True:
+            return False, f"{label}: 米游社尚未确认签到，可在 App 核对"
+    elif result_data.get("success") != 0:
         return False, f"{label}: 签到接口返回了未知状态"
 
     reward = ""
     try:
-        reward = _reward_text(session, account, game, total_sign_day)
+        reward = _reward_text(session, account, game, act_id, total_sign_day)
     except (requests.RequestException, ValueError, TypeError, AttributeError):
         LOGGER.warning("[%s] 签到成功，但奖励信息查询失败", label)
     return True, f"{label}: 签到成功{reward}"
