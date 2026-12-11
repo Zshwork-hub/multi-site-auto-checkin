@@ -5,6 +5,7 @@ import fcntl
 import json
 import re
 import subprocess
+import tarfile
 import tempfile
 import time
 import urllib.error
@@ -52,21 +53,24 @@ def latest_release(repository):
 
 def build_release(args, tag, local_image, revision):
     with tempfile.TemporaryDirectory(prefix="checkin-release-") as work:
-        command("git", "-C", work, "init", "--quiet")
+        archive = Path(work) / "source.tar.gz"
+        source_url = f"https://codeload.github.com/{args.repository}/tar.gz/{revision}"
         command(
-            "git", "-C", work, "fetch", "--depth=1",
-            f"https://github.com/{args.repository}.git", f"refs/tags/{tag}", timeout=90,
+            "curl", "--fail", "--silent", "--show-error", "--location",
+            "--connect-timeout", "10", "--max-time", "25", "--retry", "2", "--retry-max-time", "65",
+            "--output", str(archive), source_url, timeout=95,
         )
-        fetched = command("git", "-C", work, "rev-parse", "FETCH_HEAD^{commit}", capture=True)
-        if fetched != revision:
-            raise ValueError("Source tag does not match the published manifest")
-        command("git", "-C", work, "checkout", "--quiet", "--detach", fetched)
+        with tarfile.open(archive, "r:gz") as source:
+            source.extractall(work, filter="data")
+        checkout = Path(work) / f"{args.repository.split('/')[-1]}-{revision}"
+        if not (checkout / "Dockerfile").is_file():
+            raise ValueError(f"Source archive for {tag} did not contain the expected checkout")
         # The Docker build context is a fresh checkout with no deployment data.
         build = ["docker", "build", "--label", f"org.opencontainers.image.revision={revision}",
                  "--tag", local_image]
         if args.pip_index_url:
             build.extend(("--build-arg", f"PIP_INDEX_URL={args.pip_index_url}"))
-        command(*build, work, timeout=480)
+        command(*build, str(checkout), timeout=480)
 
 
 def update(args):
