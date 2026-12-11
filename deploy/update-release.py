@@ -5,6 +5,7 @@ import fcntl
 import json
 import re
 import subprocess
+import tempfile
 import time
 import urllib.error
 import urllib.request
@@ -47,6 +48,25 @@ def latest_release(repository):
     if not re.fullmatch(r"[0-9a-f]{40}", manifest["revision"]):
         raise ValueError("Invalid release revision")
     return tag, image, manifest["revision"]
+
+
+def build_release(args, tag, local_image, revision):
+    with tempfile.TemporaryDirectory(prefix="checkin-release-") as work:
+        command("git", "-C", work, "init", "--quiet")
+        command(
+            "git", "-C", work, "fetch", "--depth=1",
+            f"https://github.com/{args.repository}.git", f"refs/tags/{tag}", timeout=90,
+        )
+        fetched = command("git", "-C", work, "rev-parse", "FETCH_HEAD^{commit}", capture=True)
+        if fetched != revision:
+            raise ValueError("Source tag does not match the published manifest")
+        command("git", "-C", work, "checkout", "--quiet", "--detach", fetched)
+        # The Docker build context is a fresh checkout with no deployment data.
+        build = ["docker", "build", "--label", f"org.opencontainers.image.revision={revision}",
+                 "--tag", local_image]
+        if args.pip_index_url:
+            build.extend(("--build-arg", f"PIP_INDEX_URL={args.pip_index_url}"))
+        command(*build, work, timeout=480)
 
 
 def update(args):
@@ -96,14 +116,23 @@ def update(args):
     previous_config, previous_id = command(
         "docker", "inspect", "--format", "{{.Config.Image}} {{.Image}}", container, capture=True,
     ).split()
-    if previous_config == image or (rejected.exists() and rejected.read_text().strip() == image):
+    local_image = f"checkin-platform-source:{image.split('@sha256:', 1)[1]}"
+    if previous_config in (image, local_image) or (rejected.exists() and rejected.read_text().strip() == image):
         return
 
     print(f"Pulling {tag}", flush=True)
-    command("docker", "pull", image, timeout=480)
+    selected_image = image
+    try:
+        command("docker", "pull", image, timeout=90 if args.source_fallback else 480)
+    except subprocess.SubprocessError:
+        if not args.source_fallback:
+            raise
+        print(f"Registry pull failed. Building {tag} from its verified commit.", flush=True)
+        build_release(args, tag, local_image, revision)
+        selected_image = local_image
     actual_revision = command(
         "docker", "image", "inspect", "--format", '{{index .Config.Labels "org.opencontainers.image.revision"}}',
-        image, capture=True,
+        selected_image, capture=True,
     )
     if actual_revision != revision:
         raise ValueError("Image revision does not match the published manifest")
@@ -124,7 +153,7 @@ def update(args):
     staged.write_text(image + "\n")
     staged.replace(pending)
     try:
-        start(image)
+        start(selected_image)
     except (subprocess.SubprocessError, OSError):
         print(f"Health check failed for {tag}. Restoring the previous image.", flush=True)
         rollback()
@@ -141,6 +170,8 @@ def main():
     parser.add_argument("--compose-file", action="append", required=True)
     parser.add_argument("--state", required=True, type=Path)
     parser.add_argument("--health-url")
+    parser.add_argument("--source-fallback", action="store_true")
+    parser.add_argument("--pip-index-url")
     args = parser.parse_args()
     args.state.mkdir(mode=0o700, parents=True, exist_ok=True)
     with (args.state / "update.lock").open("a") as lock:

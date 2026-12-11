@@ -79,4 +79,6 @@ git push origin refs/tags/checkin-v0.1.1
 
 已有本机访问入口时可传入 `--health-url`，用于在容器健康检查之外验证访问链路。建议每五分钟检查一次，服务需要 Docker 权限。首次安装前先启动既有的 Compose 实例。
 
-更新前会生成数据库快照 `before-release.db`，保留上个镜像。若新版启动或健康检查失败，自动换回先前镜像，并跳过同一个失败摘要。可用 `journalctl -u checkin-release.service` 查看进度。账号与推送设置通过原数据卷和服务器密钥继续使用，数据库快照也只保存在服务器上。
+如果 GHCR 下载不稳定，给更新程序加 `--source-fallback`。拉取失败时会下载同一发布标签的源码，核对提交 SHA 后在临时目录内构建。可用 `--pip-index-url` 指定主机可访问的 HTTPS 软件包镜像。
+
+更新前会生成数据库快照 `before-release.db`，保留上个镜像。若新版启动或健康检查失败，自动换回先前镜像，并跳过同一个失败摘要。数据库快照可用于需要恢复数据的情况。可用 `journalctl -u checkin-release.service` 查看进度。账号与推送设置通过原数据卷和服务器密钥继续使用，数据库快照也只保存在服务器上。
