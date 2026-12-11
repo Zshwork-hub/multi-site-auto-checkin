@@ -204,7 +204,7 @@ function unbindAccount(credential) {
   adminDialog(`解绑 ${credential.name}`, node("p", "解绑会删除保存的登录凭据，历史记录仍可查看。"), confirm);
 }
 
-function renderAccounts() {
+function renderAccounts(revealRolesFor) {
   const module = activeModule();
   const task = activeTask();
   const visible = credentials.filter(binding => binding.module_id === module?.module_id);
@@ -215,6 +215,8 @@ function renderAccounts() {
   byId("account-toolbar").hidden = !(visible.length || catalog.length > 1 || module?.tasks.length > 1);
   byId("run-all").disabled = !visible.some(binding => binding.enabled) || !task?.enabled || module?.audience === "paused" || running || pending.size > 0;
   byId("add-account").disabled = !module || module.audience === "paused" || running || pending.size > 0;
+  const openRoleLists = new Set([...accounts.querySelectorAll("details[data-roles-for][open]")]
+    .map(details => details.dataset.rolesFor));
   accounts.replaceChildren();
   if (!visible.length) {
     const placeholder = empty(module ? "还没有绑定账号" : "暂无开放的签到模块");
@@ -250,13 +252,20 @@ function renderAccounts() {
     );
     more.append(node("summary", "更多操作"), moreActions);
     const run = button("运行此账号", () => runCheckin(id), busy || !credential.enabled || !task?.enabled);
-    actions.append(run, more);
-    const message = reason?.error ? reason.message : failure?.summary || reason?.message;
+    actions.append(run);
+    if (credential.module_id === "mihoyo") {
+      actions.append(button(querying ? "查询中…" : "更新游戏角色", () => syncAccount(id), busy || !credential.enabled));
+    }
+    actions.append(more);
+    const message = reason?.message || failure?.summary;
     if (message) {
-      card.append(node("p", message, `account-feedback ${recovering ? "error" : ""}`));
+      const messageIsError = reason ? reason.error : Boolean(failure);
+      card.append(node("p", message, `account-feedback ${messageIsError ? "error" : ""}`));
     }
     if (roles.length && unit !== "账号") {
       const details = node("details");
+      details.dataset.rolesFor = id;
+      details.open = openRoleLists.has(id) || id === revealRolesFor;
       details.append(node("summary", `查看 ${roles.length} 个${unit}`));
       const list = node("ul", "", "role-list");
       for (const role of roles) {
@@ -291,16 +300,20 @@ async function loadAccounts() {
 }
 
 async function syncAccount(id, justSaved = false) {
+  if (pending.has(id)) return;
   pending.add(id);
   roleMessages.delete(id);
   renderAccounts();
   const area = byId("account-status");
-  notice(area, justSaved ? "登录已保存，正在确认绑定…" : "正在确认绑定…");
+  notice(area, justSaved ? "登录已保存，正在确认绑定…" : "正在查询游戏角色…");
+  let revealRolesFor;
   try {
     const { role_count: count, warning } = await api(`/api/credentials/${encodeURIComponent(id)}/sync`, "POST");
     if (warning) roleMessages.set(id, { message: warning, error: true });
     else if (!count) roleMessages.set(id, { message: "没有找到可执行的账号或角色。" });
-    notice(area, warning || "绑定查询已完成。", Boolean(warning));
+    else if (!justSaved) roleMessages.set(id, { message: `已更新，共 ${count} 个游戏角色。` });
+    if (!justSaved) revealRolesFor = id;
+    notice(area, warning || (justSaved ? "绑定查询已完成。" : "游戏角色查询已完成。"), Boolean(warning));
   } catch (error) {
     roleMessages.set(id, { message: error.message, error: true });
     notice(area, justSaved ? `登录已保存。${error.message}` : error.message, true);
@@ -308,10 +321,14 @@ async function syncAccount(id, justSaved = false) {
     try {
       await loadAccounts();
     } catch (error) {
+      if (revealRolesFor) {
+        roleMessages.set(id, { message: "查询已完成，列表加载失败，请重试。", error: true });
+        revealRolesFor = undefined;
+      }
       notice(area, error.message, true);
     } finally {
       pending.delete(id);
-      renderAccounts();
+      renderAccounts(revealRolesFor);
     }
   }
 }
@@ -791,6 +808,9 @@ async function showWorkspace() {
     } else {
       await Promise.all([loadAccounts(), loadHistory()]);
     }
+    if (location.hash === currentPage) {
+      byId(currentPage.slice(1))?.scrollIntoView();
+    }
   } catch (error) {
     notice(byId(viewingAdmin ? "admin-status" : "account-status"), error.message, true);
   }
@@ -1117,7 +1137,7 @@ byId("platform-login").addEventListener("submit", async event => {
 });
 byId("auth-switch").addEventListener("click", () => setAuthMode(!resetCode && !registration));
 byId("module-select").addEventListener("change", () => chooseTasks());
-byId("task-select").addEventListener("change", renderAccounts);
+byId("task-select").addEventListener("change", () => renderAccounts());
 byId("notification-settings").addEventListener("click", showNotificationSettings);
 byId("sign-out").addEventListener("click", async () => {
   try {
@@ -1161,6 +1181,22 @@ byId("create-invite").addEventListener("click", async () => {
   }
 });
 byId("admin-dialog").addEventListener("close", () => byId("admin-dialog-body").replaceChildren());
+const workspaceHeader = byId("workspace-header");
+const topButton = byId("back-to-top");
+const updateTopButton = () => { topButton.hidden = window.scrollY < window.innerHeight; };
+new ResizeObserver(() => {
+  document.documentElement.style.scrollPaddingTop = `${workspaceHeader.offsetHeight}px`;
+  updateTopButton();
+}).observe(workspaceHeader);
+window.addEventListener("scroll", updateTopButton, { passive: true });
+window.addEventListener("resize", updateTopButton);
+topButton.addEventListener("click", () => {
+  workspaceHeader.querySelector(".brand").focus({ preventScroll: true });
+  window.scrollTo({
+    top: 0,
+    behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth",
+  });
+});
 window.addEventListener("hashchange", () => {
   if (acceptAuthLink()) return;
   if (platformUser) showWorkspace();
