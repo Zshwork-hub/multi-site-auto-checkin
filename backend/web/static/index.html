@@ -16,7 +16,9 @@
         <a href="#accounts">账号</a>
         <a href="#history">运行记录</a>
         <button id="notification-settings" type="button" hidden>通知设置</button>
+        <a href="/assets/guide.html">使用指南</a>
         <a href="#admin" id="admin-link" hidden>管理台</a>
+        <a href="#admin-schedules" id="schedule-link" hidden>任务调度</a>
         <button id="sign-out" type="button" hidden>退出登录</button>
       </nav>
     </div>
@@ -37,6 +39,7 @@
         <div class="actions">
           <button id="auth-submit" type="submit" class="primary">登录</button>
           <button id="auth-switch" type="button">使用邀请码注册</button>
+          <a href="/assets/guide.html" target="_blank" rel="noopener">使用指南</a>
         </div>
       </form>
     </section>
@@ -110,7 +113,8 @@
       </section>
       <section class="panel admin-panel" id="admin-schedules" hidden>
         <h2>模块与任务调度</h2>
-        <p class="muted">每日计划 · 北京时间</p>
+        <p id="scheduler-status" class="muted">每日计划 · 北京时间</p>
+        <p id="schedule-feedback" class="notice schedule-feedback" role="status"></p>
         <div id="schedule-list"></div>
       </section>
     </section>

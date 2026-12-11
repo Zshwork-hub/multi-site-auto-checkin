@@ -767,7 +767,8 @@ function acceptAuthLink() {
 
 async function showWorkspace() {
   const admin = platformUser?.role === "admin";
-  const viewingAdmin = admin && location.hash === "#admin";
+  const viewingSchedule = admin && location.hash === "#admin-schedules";
+  const viewingAdmin = admin && (location.hash === "#admin" || viewingSchedule);
   byId("platform-auth").hidden = true;
   byId("workspace").hidden = viewingAdmin;
   byId("workspace-nav").hidden = false;
@@ -775,8 +776,10 @@ async function showWorkspace() {
   byId("sign-out").hidden = !platformUser;
   byId("notification-settings").hidden = !platformUser;
   byId("admin-link").hidden = !admin;
+  byId("schedule-link").hidden = !admin;
   byId("admin").hidden = !viewingAdmin;
-  const currentPage = viewingAdmin ? "#admin" : location.hash || (platformUser ? "#today" : "#accounts");
+  if (viewingAdmin) selectAdminView(viewingSchedule ? "admin-schedules" : "admin-users-panel");
+  const currentPage = location.hash || (platformUser ? "#today" : "#accounts");
   for (const link of byId("workspace-nav").querySelectorAll("a")) {
     if (link.hash === currentPage) link.setAttribute("aria-current", "location");
     else link.removeAttribute("aria-current");
@@ -941,9 +944,20 @@ function settingField(label, control) {
   return field;
 }
 
+function selectAdminView(panelId) {
+  for (const view of adminViews) {
+    const selected = view.dataset.adminView === panelId;
+    view.setAttribute("aria-pressed", String(selected));
+    byId(view.dataset.adminView).hidden = !selected;
+  }
+}
+
 function renderSchedules() {
   const list = byId("schedule-list");
   list.replaceChildren();
+  byId("scheduler-status").textContent = schedulerEnabled
+    ? "定时服务已开启 · 北京时间"
+    : "定时服务尚未开启。仍可保存计划时间 · 北京时间";
   const labels = { all: "向受邀用户开放", admin: "仅管理员", paused: "暂停模块" };
   for (const module of catalog) {
     const group = node("div", "", "schedule-group");
@@ -964,19 +978,32 @@ function renderSchedules() {
       const detail = task.scheduled && module.audience !== "paused" ? `每日 ${task.time}` : `${task.time} · 已暂停`;
       group.append(adminRow(task.name, detail, button("设置时间", () => {
         const clock = node("input");
-        clock.type = "time";
+        clock.type = "text";
         clock.required = true;
+        clock.id = "schedule-time";
+        clock.maxLength = 5;
+        clock.autocomplete = "off";
+        clock.setAttribute("aria-describedby", "schedule-time-hint");
         clock.value = task.time;
+        const hint = node("p", "输入 24 小时时间，例如 07:15。已执行过的任务会在下一个计划日使用新时间。", "muted");
+        hint.id = "schedule-time-hint";
         const enabled = node("input");
         enabled.type = "checkbox";
         enabled.checked = task.scheduled;
-        const fields = [settingField("北京时间", clock), settingField("启用定时执行", enabled)];
+        const fields = [settingField("每日运行时间（北京时间）", clock), hint, settingField("启用定时执行", enabled)];
         adminDialog(task.name, settingForm(fields, "保存调度", async () => {
+          const match = /^([01]?[0-9]|2[0-3])[:：]([0-5][0-9])$/.exec(clock.value.trim());
+          if (!match) {
+            clock.focus();
+            throw new Error("请输入有效的北京时间，例如 07:15。");
+          }
+          const time = `${match[1].padStart(2, "0")}:${match[2]}`;
           await api(`/api/admin/schedules/${encodeURIComponent(task.task_id)}`, "PUT",
-            { time: clock.value, enabled: enabled.checked });
+            { time, enabled: enabled.checked });
           await loadCatalog();
           renderSchedules();
           byId("admin-dialog").close();
+          notice(byId("schedule-feedback"), `已保存 · ${task.name} · ${time}${enabled.checked ? "" : " · 定时已暂停"}`);
         }));
       })));
     }
@@ -1106,11 +1133,15 @@ byId("user-search").addEventListener("submit", event => {
 });
 for (const control of adminViews) {
   control.addEventListener("click", () => {
-    for (const view of adminViews) {
-      const selected = view === control;
-      view.setAttribute("aria-pressed", String(selected));
-      byId(view.dataset.adminView).hidden = !selected;
+    const view = control.dataset.adminView;
+    const hash = view === "admin-schedules" ? "#admin-schedules" : "#admin";
+    if (location.hash !== hash) window.history.replaceState(null, "", hash);
+    for (const id of ["admin-link", "schedule-link"]) {
+      const link = byId(id);
+      if (link.hash === hash) link.setAttribute("aria-current", "location");
+      else link.removeAttribute("aria-current");
     }
+    selectAdminView(view);
   });
 }
 byId("create-invite").addEventListener("click", async () => {
