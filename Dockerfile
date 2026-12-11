@@ -6,7 +6,7 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt \
     && useradd --uid 10001 --create-home checkin \
     && mkdir -p /app/data && chown checkin:checkin /app/data
-COPY backend backend
-COPY signers signers
+COPY --chown=checkin:checkin backend backend
+COPY --chown=checkin:checkin signers signers
 USER checkin
 CMD ["python", "-m", "backend.web.server"]

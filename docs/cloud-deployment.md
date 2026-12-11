@@ -59,3 +59,24 @@ docker compose up -d
 ```
 
 切换域名和调度时，先停旧实例的调度，再启用新实例的调度。使用原密钥可继续读取已有的站点凭据和推送码。
+
+## 发布新版
+
+在准备上线的提交上创建并推送唯一的 `checkin-vX.Y.Z` 标签。普通分支推送只更新代码。
+
+```sh
+git tag checkin-v0.1.1
+git push origin refs/tags/checkin-v0.1.1
+```
+
+在 GitHub Actions 查看「Publish check-in platform」。测试通过后，工作流构建 Linux amd64 镜像，并在 Releases 附上该版本的镜像摘要。首次发布时，在 GitHub Package settings 将镜像设为 Public，以便部署服务器匿名拉取。
+
+在 Linux 主机用 systemd 定时执行 `deploy/update-release.py`。将脚本和同目录的 `compose.release.yaml` 安装到仅管理员可写的目录。将以下参数写入服务的 `ExecStart`，并按主机路径填写参数。每个已有的 Compose 文件都用一个 `--compose-file`，顺序与当前部署一致。
+
+```text
+/usr/bin/python3 /opt/checkin-release/update-release.py --repository OWNER/REPO --project /srv/checkin --compose-file compose.yaml --state /var/lib/checkin-release
+```
+
+已有本机访问入口时可传入 `--health-url`，用于在容器健康检查之外验证访问链路。建议每五分钟检查一次，服务需要 Docker 权限。首次安装前先启动既有的 Compose 实例。
+
+更新前会生成数据库快照 `before-release.db`，保留上个镜像。若新版启动或健康检查失败，自动换回先前镜像，并跳过同一个失败摘要。可用 `journalctl -u checkin-release.service` 查看进度。账号与推送设置通过原数据卷和服务器密钥继续使用，数据库快照也只保存在服务器上。
