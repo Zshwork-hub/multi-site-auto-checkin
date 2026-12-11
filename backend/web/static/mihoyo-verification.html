@@ -4,7 +4,12 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <script src="/assets/mihoyo-verification.js" defer></script>
-  <style>body { margin: 0; } button { padding: 8px 16px; font: inherit; }</style>
+  <style>
+    body { margin: 0; color: #172b28; font: 500 15px/1.5 "Microsoft YaHei", "PingFang SC", system-ui, sans-serif; }
+    button { min-height: 44px; margin: 4px 16px; padding: 9px 16px; border: 1px solid #17634f; border-radius: 10px; background: #17634f; color: white; font: inherit; cursor: pointer; }
+    button:disabled { background: #e6eeea; border-color: #d5e2d9; color: #4b6258; cursor: default; }
+    button:focus-visible { outline: 2px solid #17634f; outline-offset: 2px; }
+  </style>
 </head>
 <body>
   <button id="verify" type="button" disabled>打开安全验证</button>

@@ -40,11 +40,10 @@ class WebAppTests(unittest.TestCase):
         route = next(route for route in app.routes if route.path == "/mihoyo-verification")
         response = route.endpoint()
         policy = response.headers["content-security-policy"]
-        frame = (Path(__file__).parent.parent / "backend/web/static/mihoyo-verification.html").read_text(encoding="utf-8")
+        dashboard = (Path(__file__).parent.parent / "backend/web/static/index.html").read_text(encoding="utf-8")
         self.assertIn("frame-ancestors 'self'", policy)
         self.assertNotIn("sandbox", policy)
-        self.assertIn('sandbox="allow-scripts allow-popups"', frame)
-        self.assertNotIn("allow-same-origin", frame)
+        self.assertRegex(dashboard, r'<iframe\b[^>]*\bid="mihoyo-verification-frame"[^>]*\bsandbox="allow-scripts allow-popups"')
 
 
 if __name__ == "__main__":
