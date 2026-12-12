@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import tempfile
 import unittest
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -9,11 +10,44 @@ from cryptography.fernet import Fernet
 
 from backend.core.models import AccountProfile, TaskItemResult
 from backend.core.registry import ModuleRegistry
-from backend.core.storage import SQLitePlatformStore
+from backend.core.settings import PlatformSettings
+from backend.core.storage import BEIJING, SQLitePlatformStore, run_history_start
 from backend.modules.mihoyo.adapter import module as mihoyo_module
 
 
 class PlatformCoreTests(unittest.TestCase):
+    def test_prune_runs_keeps_seven_beijing_days_for_all_users(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store = SQLitePlatformStore(Path(directory) / "platform.db", Fernet.generate_key())
+            settings = PlatformSettings(store, ModuleRegistry())
+            now = datetime.now(BEIJING)
+            cutoff = run_history_start(now)
+            old_time = cutoff - timedelta(seconds=1)
+            for user_id in ("fixture-one", "fixture-two"):
+                scoped = store.for_user(user_id)
+                binding = scoped.save_manual_cookie("mihoyo", "测试账号", "fixture")
+                old = scoped.start_run("mihoyo.game_checkin", "", credential_id=binding)
+                kept = scoped.start_run("mihoyo.game_checkin", "", credential_id=binding)
+                scoped.finish_run(old, "failed", "已过期", (TaskItemResult("failed", "旧明细"),))
+                scoped.finish_run(kept, "failed", "保留", (TaskItemResult("failed", "新明细"),))
+                with store._connection() as db:
+                    db.executemany("UPDATE runs SET started_at = ? WHERE id = ?", [
+                        (old_time.astimezone(timezone.utc).isoformat(), old),
+                        (cutoff.astimezone(timezone.utc).isoformat(), kept),
+                    ])
+                settings.record_missed(user_id, "mihoyo.game_checkin", old_time, now)
+                settings.record_missed(user_id, "mihoyo.game_checkin", cutoff, now)
+
+            store.prune_runs(now)
+
+            with store._connection() as db:
+                self.assertEqual(db.execute("SELECT count(*) FROM runs").fetchone()[0], 2)
+                self.assertEqual(db.execute("SELECT count(*) FROM run_items").fetchone()[0], 2)
+                self.assertEqual(db.execute("SELECT count(*) FROM scheduled_runs").fetchone()[0], 2)
+            for user_id in ("fixture-one", "fixture-two"):
+                runs = store.for_user(user_id).list_runs(failed_only=True)
+                self.assertEqual([(run.summary, run.credential_name) for run in runs], [("保留", "测试账号")])
+
     def test_registry_and_mihoyo_module_manifest(self) -> None:
         registry = ModuleRegistry()
         registry.register(mihoyo_module)

@@ -182,7 +182,9 @@ def _request(
 ) -> dict[str, Any]:
     """发送鉴权请求；遇到一次 401 时刷新或重新登录后重试。"""
 
-    for attempt in range(2):
+    refreshed = False
+    retried_read = False
+    while True:
         if not tokens.access_token:
             _authenticate(session, tokens)
         headers = {"Accept": "application/json", "Authorization": f"Bearer {tokens.access_token}"}
@@ -193,8 +195,16 @@ def _request(
                 method, url, headers=headers, json=json_body, timeout=DEFAULT_TIMEOUT
             )
         except requests.RequestException as exc:
+            if (method == "GET" and not retried_read
+                    and isinstance(exc, (requests.Timeout, requests.ConnectionError))):
+                retried_read = True
+                continue
             raise AivaluxError(_safe_request_error(exc)) from exc
-        if response.status_code == 401 and attempt == 0:
+        if method == "GET" and not retried_read and response.status_code in (502, 503, 504):
+            retried_read = True
+            continue
+        if response.status_code == 401 and not refreshed:
+            refreshed = True
             tokens.access_token = ""
             _authenticate(session, tokens)
             continue
@@ -206,7 +216,6 @@ def _request(
             code = str(error.get("code") or "REQUEST_FAILED")
             raise AivaluxError(message, code=code, status=response.status_code)
         return payload
-    raise AivaluxError("重新认证后登录状态仍然无效", status=401)
 
 
 def _reward_text(data: dict[str, Any]) -> str:
@@ -284,7 +293,15 @@ def check_in(session: requests.Session, tokens: AuthTokens, status: dict[str, An
     today = status.get("today") if isinstance(status.get("today"), dict) else {}
     if today.get("checked_in"):
         return f"今日已签到，{_reward_text(today)}", False
-    result = _request(session, tokens, "POST", CHECKIN_URL, json_body={}).get("data")
+    try:
+        result = _request(session, tokens, "POST", CHECKIN_URL, json_body={}).get("data")
+    except AivaluxError as exc:
+        if not isinstance(exc.__cause__, (requests.Timeout, requests.ConnectionError)):
+            raise
+        confirmed = get_status(session, tokens).get("today")
+        if isinstance(confirmed, dict) and confirmed.get("checked_in") is True:
+            return f"今日已签到，{_reward_text(confirmed)}", False
+        raise AivaluxError("签到提交未确认，请核对状态后重试") from exc
     if not isinstance(result, dict):
         raise AivaluxError("签到接口 data 字段格式错误")
     prefix = "今日已签到" if result.get("already_checked_in") else "签到成功"

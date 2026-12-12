@@ -47,6 +47,25 @@ class FakeModule:
 
 
 class ExecutorTests(unittest.TestCase):
+    def test_unbinding_during_discovery_does_not_abort_other_bindings(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store = SQLitePlatformStore(Path(directory) / "platform.db", Fernet.generate_key()).for_user("test-user")
+            removed = store.save_manual_cookie("fake", "移除账号", "fixture=one")
+            kept = store.save_manual_cookie("fake", "保留账号", "fixture=two")
+            registry = ModuleRegistry()
+            module = FakeModule()
+            registry.register(module)
+
+            def discover(credential):
+                if credential["credential_id"] == removed:
+                    store.remove_credential(removed)
+                return FakeModule.discover_accounts(module, credential)
+
+            with patch.object(module, "discover_accounts", side_effect=discover):
+                report = TaskExecutor(store, registry).execute_task("fake.daily")
+            self.assertEqual(report.status, "success")
+            self.assertEqual([run.credential_id for run in store.list_runs()], [kept])
+
     def test_execute_task_syncs_accounts_and_records_run(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             store = SQLitePlatformStore(Path(directory) / "platform.db", Fernet.generate_key())

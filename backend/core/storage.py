@@ -7,13 +7,23 @@ import sqlite3
 import uuid
 from contextlib import contextmanager
 from copy import copy
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from cryptography.fernet import Fernet
 
 from .models import AccountProfile, RunRecord, TaskItemResult
+
+
+BEIJING = ZoneInfo("Asia/Shanghai")
+RUN_HISTORY_DAYS = 7
+
+
+def run_history_start(now: datetime) -> datetime:
+    today = now.astimezone(BEIJING).replace(hour=0, minute=0, second=0, microsecond=0)
+    return today - timedelta(days=RUN_HISTORY_DAYS - 1)
 
 
 class CredentialChanged(ValueError):
@@ -121,6 +131,13 @@ class SQLitePlatformStore:
                 connection.execute("ALTER TABLE runs ADD COLUMN credential_id TEXT NOT NULL DEFAULT ''")
                 connection.execute("UPDATE runs SET credential_id = COALESCE("
                                    "(SELECT credential_id FROM accounts WHERE accounts.id = runs.account_id), '')")
+            columns = {row["name"] for row in connection.execute("PRAGMA table_info(runs)")}
+            if "credential_name" not in columns:
+                connection.execute("ALTER TABLE runs ADD COLUMN credential_name TEXT NOT NULL DEFAULT ''")
+            if "batch_id" not in columns:
+                connection.execute("ALTER TABLE runs ADD COLUMN batch_id TEXT NOT NULL DEFAULT ''")
+            connection.execute("CREATE INDEX IF NOT EXISTS runs_started ON runs(started_at)")
+            connection.execute("CREATE INDEX IF NOT EXISTS run_items_run ON run_items(run_id)")
 
     def _migrate_accounts_table(self, connection: sqlite3.Connection) -> None:
         """迁移第一阶段早期版本的账号表，补充跨游戏唯一键。"""
@@ -259,7 +276,8 @@ class SQLitePlatformStore:
                 (credential_id,),
             )
 
-    def list_credentials(self, module_id: str | None = None, *, include_paused: bool = False) -> list[dict[str, Any]]:
+    def list_credentials(self, module_id: str | None = None, *, include_paused: bool = False,
+                         created_before: str | None = None) -> list[dict[str, Any]]:
         query = "SELECT id, module_id, name, credential_type, status FROM credentials WHERE (? IS NULL OR owner_id = ?)"
         params: tuple[Any, ...] = (self.owner_id, self.owner_id)
         if not include_paused:
@@ -267,6 +285,9 @@ class SQLitePlatformStore:
         if module_id:
             query += " AND module_id = ?"
             params += (module_id,)
+        if created_before:
+            query += " AND created_at < ?"
+            params += (created_before,)
         query += " ORDER BY created_at, id"
         with self._connection() as connection:
             rows = connection.execute(query, params).fetchall()
@@ -402,25 +423,38 @@ class SQLitePlatformStore:
             metadata=json.loads(row["metadata_json"]),
         )
 
-    def start_run(self, task_id: str, account_id: str, *, credential_id: str | None = None) -> str:
+    def prune_runs(self, now: datetime | None = None) -> None:
+        cutoff = run_history_start(now or datetime.now(timezone.utc))
+        with self._connection() as connection:
+            connection.execute("DELETE FROM runs WHERE started_at < ?",
+                               (cutoff.astimezone(timezone.utc).isoformat(),))
+            if connection.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='scheduled_runs'").fetchone():
+                connection.execute("DELETE FROM scheduled_runs WHERE day < ?",
+                                   (cutoff.date().isoformat(),))
+
+    def start_run(self, task_id: str, account_id: str, *, credential_id: str | None = None,
+                  batch_id: str = "") -> str:
         run_id = str(uuid.uuid4())
         with self._connection() as connection:
             owner_id = self.owner_id or ""
+            credential_name = ""
             if credential_id is not None or account_id:
                 row = connection.execute(
-                    "SELECT id, owner_id FROM credentials WHERE id = COALESCE(?, "
+                    "SELECT id, owner_id, name FROM credentials WHERE id = COALESCE(?, "
                     "(SELECT credential_id FROM accounts WHERE id = ?)) AND (? IS NULL OR owner_id = ?)",
                     (credential_id, account_id, self.owner_id, self.owner_id),
                 ).fetchone()
                 if row is not None:
                     owner_id = row["owner_id"]
                     credential_id = row["id"]
+                    credential_name = row["name"]
                 elif self.owner_id is not None:
                     raise KeyError("找不到该账号")
             connection.execute(
-                "INSERT INTO runs (id, task_id, account_id, status, started_at, owner_id, credential_id) "
-                "VALUES (?, ?, ?, 'running', ?, ?, ?)",
-                (run_id, task_id, account_id, datetime.now(timezone.utc).isoformat(), owner_id, credential_id or ""),
+                "INSERT INTO runs (id, task_id, account_id, status, started_at, owner_id, credential_id, "
+                "credential_name, batch_id) VALUES (?, ?, ?, 'running', ?, ?, ?, ?, ?)",
+                (run_id, task_id, account_id, datetime.now(timezone.utc).isoformat(), owner_id, credential_id or "",
+                 credential_name, batch_id),
             )
         return run_id
 
@@ -451,10 +485,17 @@ class SQLitePlatformStore:
 
     def get_run(self, run_id: str) -> RunRecord:
         with self._connection() as connection:
-            row = connection.execute("SELECT * FROM runs WHERE id = ? AND (? IS NULL OR owner_id = ?)",
-                                     (run_id, self.owner_id, self.owner_id)).fetchone()
+            row = connection.execute("SELECT r.*, COALESCE(c.name, r.credential_name) AS binding_name "
+                                     "FROM runs r LEFT JOIN credentials c ON c.id = r.credential_id "
+                                     "WHERE r.id = ? AND (? IS NULL OR r.owner_id = ?) AND r.started_at >= ?",
+                                     (run_id, self.owner_id, self.owner_id, run_history_start(
+                                         datetime.now(timezone.utc)).astimezone(timezone.utc).isoformat())).fetchone()
         if row is None:
             raise KeyError(f"运行记录不存在：{run_id}")
+        return self._run_record(row)
+
+    @staticmethod
+    def _run_record(row: sqlite3.Row) -> RunRecord:
         return RunRecord(
             run_id=row["id"],
             task_id=row["task_id"],
@@ -464,31 +505,28 @@ class SQLitePlatformStore:
             finished_at=datetime.fromisoformat(row["finished_at"]) if row["finished_at"] else None,
             summary=row["summary"],
             credential_id=row["credential_id"],
+            credential_name=row["binding_name"],
+            batch_id=row["batch_id"],
         )
 
-    def list_runs(self, limit: int = 50, *, since: str | None = None) -> list[RunRecord]:
-        limit = max(1, min(limit, 200))
+    def list_runs(self, limit: int = 50, *, since: str | None = None, offset: int = 0,
+                  credential_id: str | None = None, task_id: str | None = None,
+                  failed_only: bool = False, batch_id: str | None = None) -> list[RunRecord]:
+        limit = -1 if since or batch_id else max(1, min(limit, 200))
+        since = since or run_history_start(datetime.now(timezone.utc)).astimezone(timezone.utc).isoformat()
         with self._connection() as connection:
             rows = connection.execute(
-                "SELECT * FROM runs WHERE (? IS NULL OR owner_id = ?) AND (? IS NULL OR started_at >= ?) "
-                "ORDER BY started_at DESC LIMIT ?",
-                (self.owner_id, self.owner_id, since, since, -1 if since else limit),
+                "SELECT r.*, COALESCE(c.name, r.credential_name) AS binding_name "
+                "FROM runs r LEFT JOIN credentials c ON c.id = r.credential_id "
+                "WHERE (? IS NULL OR r.owner_id = ?) AND r.started_at >= ? "
+                "AND (? IS NULL OR r.credential_id = ?) AND (? IS NULL OR r.task_id = ?) "
+                "AND (? IS NULL OR r.batch_id = ?) "
+                "AND (NOT ? OR r.status IN ('failed', 'interrupted')) "
+                "ORDER BY r.started_at DESC, r.id DESC LIMIT ? OFFSET ?",
+                (self.owner_id, self.owner_id, since, credential_id, credential_id, task_id, task_id, batch_id, batch_id,
+                 failed_only, limit, offset),
             ).fetchall()
-        return [
-            RunRecord(
-                run_id=row["id"],
-                task_id=row["task_id"],
-                account_id=row["account_id"],
-                status=row["status"],
-                started_at=datetime.fromisoformat(row["started_at"]),
-                finished_at=datetime.fromisoformat(row["finished_at"])
-                if row["finished_at"]
-                else None,
-                summary=row["summary"],
-                credential_id=row["credential_id"],
-            )
-            for row in rows
-        ]
+        return [self._run_record(row) for row in rows]
 
     def get_run_items(self, run_id: str) -> list[dict[str, str]]:
         with self._connection() as connection:

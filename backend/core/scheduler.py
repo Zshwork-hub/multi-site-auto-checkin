@@ -41,6 +41,7 @@ class TaskScheduler:
         )
 
     def run_now(self, task_id: str) -> ExecutionReport:
+        self.executor.store.prune_runs()
         return self.executor.execute_task(task_id)
 
     def _run_scheduled(self, task_id: str) -> ExecutionReport:

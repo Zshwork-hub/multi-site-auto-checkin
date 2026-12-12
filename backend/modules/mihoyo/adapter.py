@@ -15,7 +15,7 @@ from backend.core.models import (
     TaskResult,
 )
 from backend.core.plugin import CredentialRejected, PartialDiscovery
-from signers.base import AccountSecret, DEFAULT_TIMEOUT
+from signers.base import AccountSecret, DEFAULT_TIMEOUT, read_with_retry
 from signers.mihoyo import (
     REGION_NAMES,
     ROLE_URL,
@@ -64,13 +64,12 @@ class MiHoYoModule:
         with requests.Session() as session:
             for game in SUPPORTED_GAMES:
                 try:
-                    response = session.get(
+                    payload = read_with_retry(lambda: _json(session.get(
                         ROLE_URL,
                         params={"game_biz": game.game_biz},
                         headers=_headers(cookie),
                         timeout=DEFAULT_TIMEOUT,
-                    )
-                    payload = _json(response)
+                    )))
                     if payload.get("retcode") in {-100, -101}:
                         raise CredentialRejected("米游社登录已失效，请更新登录")
                     if payload.get("retcode") != 0:

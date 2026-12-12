@@ -50,6 +50,11 @@ def scheduled_today(user: User = Depends(current_user), settings: PlatformSettin
     return settings.scheduled_for_day(user.id, datetime.now(BEIJING).date().isoformat())
 
 
+@router.get("/api/personal/schedule-issues")
+def schedule_issues(user: User = Depends(current_user), settings: PlatformSettings = Depends(settings_store)):
+    return settings.recent_schedule_issues(user.id, limit=100)
+
+
 @router.put("/api/admin/modules/{module_id}", dependencies=[Depends(admin_user)])
 def set_module(module_id: str, payload: AudienceInput, settings: PlatformSettings = Depends(settings_store)):
     try:

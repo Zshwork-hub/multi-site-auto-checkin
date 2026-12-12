@@ -27,6 +27,7 @@ from signers.aivalux import (
     _refresh_access_token,
     _request,
     _safe_request_error,
+    check_in,
     sign_aivalux,
 )
 
@@ -39,6 +40,18 @@ def response(status: int, payload: dict) -> Mock:
 
 
 class AivaluxTests(unittest.TestCase):
+    def test_sign_timeout_retries_read_and_checks_status_without_reposting(self):
+        session = Mock()
+        session.request.side_effect = [
+            requests.Timeout(),
+            response(503, {}),
+            response(200, {"ok": True, "data": {"today": {"checked_in": True}}}),
+        ]
+        message, changed = check_in(session, AuthTokens("fixture", ""), {})
+        self.assertIn("今日已签到", message)
+        self.assertFalse(changed)
+        self.assertEqual([call.args[0] for call in session.request.call_args_list], ["POST", "GET", "GET"])
+
     @patch("backend.notification.push_message", return_value=(True, "sent"))
     @patch("signers.aivalux.requests.Session")
     def test_platform_runs_daily_and_red_packet_independently(self, session_factory, push) -> None:

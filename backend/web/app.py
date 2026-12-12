@@ -2,14 +2,17 @@
 
 from __future__ import annotations
 
+import asyncio
+import logging
 import os
-from contextlib import asynccontextmanager
+import sqlite3
+from contextlib import asynccontextmanager, suppress
 from datetime import datetime, timezone
 from pathlib import Path
 from threading import Lock
 from typing import Any, Literal, Optional, Union
 
-from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.responses import FileResponse, JSONResponse
@@ -30,6 +33,16 @@ from .settings import router as settings_router
 
 
 STATIC_DIR = Path(__file__).with_name("static")
+LOGGER = logging.getLogger(__name__)
+
+
+async def maintain_history(store):
+    while True:
+        await asyncio.sleep(3600)
+        try:
+            await asyncio.to_thread(store.prune_runs)
+        except (OSError, sqlite3.Error):
+            LOGGER.exception("定期清理签到记录失败")
 
 
 class BindingInput(BaseModel):
@@ -101,11 +114,19 @@ def create_app(
     async def lifespan(_app):
         if daily:
             settings.mark_interrupted()
+        if store:
+            store.prune_runs()
+        maintenance = asyncio.create_task(maintain_history(store)) if store else None
+        if daily:
             if os.getenv("PLATFORM_SCHEDULER") == "1":
                 daily.start()
         try:
             yield
         finally:
+            if maintenance:
+                maintenance.cancel()
+                with suppress(asyncio.CancelledError):
+                    await maintenance
             if daily:
                 daily.shutdown()
 
@@ -371,7 +392,9 @@ def create_app(
         }
 
     @app.get("/api/runs")
-    def list_runs(limit: int = 50, today: bool = False, current=storage_dependency) -> list[dict[str, Any]]:
+    def list_runs(limit: int = 50, today: bool = False, offset: int = Query(0, ge=0),
+                  credential_id: str | None = None, task_id: str | None = None,
+                  failed_only: bool = False, current=storage_dependency) -> list[dict[str, Any]]:
         start = datetime.now(BEIJING).replace(hour=0, minute=0, second=0, microsecond=0)
         return [
             {
@@ -379,12 +402,16 @@ def create_app(
                 "task_id": run.task_id,
                 "account_id": run.account_id,
                 "credential_id": run.credential_id,
+                "credential_name": run.credential_name,
+                "batch_id": run.batch_id,
                 "status": run.status,
                 "started_at": run.started_at.isoformat(),
                 "finished_at": run.finished_at.isoformat() if run.finished_at else None,
                 "summary": run.summary,
             }
-            for run in current.list_runs(limit, since=start.astimezone(timezone.utc).isoformat() if today else None)
+            for run in current.list_runs(limit, since=start.astimezone(timezone.utc).isoformat() if today else None,
+                                         offset=offset, credential_id=credential_id, task_id=task_id,
+                                         failed_only=failed_only)
         ]
 
     @app.get("/api/runs/{run_id}")
@@ -397,6 +424,7 @@ def create_app(
             "run_id": run.run_id,
             "task_id": run.task_id,
             "account_id": run.account_id,
+            "credential_name": run.credential_name,
             "status": run.status,
             "started_at": run.started_at.isoformat(),
             "finished_at": run.finished_at.isoformat() if run.finished_at else None,

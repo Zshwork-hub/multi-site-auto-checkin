@@ -1,6 +1,6 @@
 """覆盖补跑日期、进程重启和队列资格变更。"""
 
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -71,3 +71,18 @@ class DailyTaskTests(unittest.TestCase):
             self.daily._run_scheduled(self.user, task, self.prior_day)
         self.assertEqual(self.store.list_runs(), [])
         self.assertEqual(self.settings.scheduled_for_day(self.user.id, self.prior_day), {})
+
+    def test_expired_window_across_midnight_records_one_missed_run_and_push_failure(self):
+        now = datetime(2026, 1, 2, 2, 0, tzinfo=BEIJING)
+        with self.store._connection() as db:
+            db.execute("UPDATE credentials SET created_at = ? WHERE id = ?",
+                       (datetime(2026, 1, 1, tzinfo=timezone.utc).isoformat(), self.binding))
+        self.settings.save_notification(self.user.id, "failure", "fixture-token")
+        with patch("backend.notification.push_message", return_value=(False, "测试拒绝")) as send:
+            self.daily.tick(now)
+            self.daily.tick(now)
+            self.daily.notifier.shutdown(wait=True)
+        schedule = self.settings.scheduled_for_day(self.user.id, self.prior_day)[self.task_id]
+        self.assertEqual(schedule["status"], "missed")
+        self.assertEqual(schedule["notification_status"], "failed")
+        send.assert_called_once()

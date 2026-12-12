@@ -156,6 +156,18 @@ def safe_message(value: Any, limit: int = 300) -> str:
     return text[:limit]
 
 
+def read_with_retry(request):
+    """只重试一次临时读取失败，写入请求由调用方单独处理。"""
+    try:
+        return request()
+    except (requests.Timeout, requests.ConnectionError):
+        return request()
+    except requests.HTTPError as exc:
+        if exc.response is None or exc.response.status_code not in (502, 503, 504):
+            raise
+        return request()
+
+
 def push_message(content: str, title: str = "多站签到报告", *, token: str | None = None) -> tuple[bool, str]:
     """通过 PushPlus 推送 Markdown 消息。"""
 

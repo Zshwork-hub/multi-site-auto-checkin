@@ -229,6 +229,23 @@ class MihoyoIsolationTests(unittest.TestCase):
         self.assertFalse(result[0])
         self.assertIn("验证码", result[1])
 
+    def test_sign_timeout_checks_status_before_reporting_result(self):
+        account = types.SimpleNamespace(name="测试账号", value="fixture")
+        role = {"game_uid": "123456789", "region": "cn_gf01"}
+        for signed in (True, False):
+            with self.subTest(signed=signed), patch("signers.mihoyo._pause"):
+                session = Mock()
+                session.get.return_value.json.side_effect = [
+                    {"retcode": 0, "data": {"is_sign": False}},
+                    {"retcode": 0, "data": {"is_sign": signed}},
+                ]
+                session.post.side_effect = requests.Timeout
+                ok, message = _sign_role(session, account, role, GENSHIN)
+                self.assertEqual(ok, signed)
+                self.assertIn("今日已签到" if signed else "提交未确认", message)
+                self.assertEqual(session.get.call_count, 2)
+                session.post.assert_called_once()
+
     @patch("signers.mihoyo._sign_game_account")
     @patch("signers.mihoyo.get_account_secrets")
     def test_all_supported_games_are_auto_detected(

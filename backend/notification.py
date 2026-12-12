@@ -9,7 +9,7 @@ from signers.base import beijing_now, markdown_escape, push_message
 
 
 LOGGER = logging.getLogger("checkin.platform.notification")
-STATUS_LABELS = {"success": "成功", "failed": "失败", "skipped": "跳过"}
+STATUS_LABELS = {"success": "成功", "failed": "失败", "skipped": "跳过", "missed": "错过定时"}
 
 
 def notify_run(report: ExecutionReport) -> None:
@@ -33,10 +33,12 @@ def notify_run(report: ExecutionReport) -> None:
 
 def notify_personal(settings, user_id, task_name, report):
     mode, encrypted = settings.notification(user_id)
-    if not encrypted or mode == "off" or (mode == "failure" and report.status != "failed"):
-        return
+    needs_attention = report.status in {"failed", "missed"}
+    if not encrypted or mode == "off" or (mode == "failure" and not needs_attention):
+        return None
     status = STATUS_LABELS.get(report.status, report.status)
-    content = "打开签到台查看失败原因和处理方式。" if report.status == "failed" else "打开签到台查看结果。"
+    content = "打开签到台查看原因和处理方式。" if needs_attention else "打开签到台查看结果。"
     pushed, _ = push_message(content, title=f"{task_name} · {status}", token=settings.notification_token(encrypted))
     if not pushed:
         LOGGER.warning("PushPlus 未接受本次个人通知")
+    return "accepted" if pushed else "failed"

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from uuid import uuid4
 from dataclasses import dataclass
 
 from .models import AccountProfile, TaskItemResult, TaskResult
@@ -70,12 +71,13 @@ class TaskExecutor:
         return self.store.upsert_accounts(credential_id, accounts, expected_credential=expected)
 
     def execute_account(
-        self, task_id: str, account: AccountProfile, credential: dict[str, str] | None = None
+        self, task_id: str, account: AccountProfile, credential: dict[str, str] | None = None,
+        *, batch_id: str = "",
     ) -> tuple[str, TaskResult]:
         module = self._module_for_task(task_id)
         if credential is None:
             credential = self._load_credential(account.credential_id)
-        run_id = self.store.start_run(task_id, account.account_id)
+        run_id = self.store.start_run(task_id, account.account_id, batch_id=batch_id)
         try:
             result = module.execute_task(task_id, account, credential)
         except Exception as exc:
@@ -91,6 +93,7 @@ class TaskExecutor:
         module_id = module.get_manifest().module_id
         failures: list[str] = []
         run_ids: list[str] = []
+        batch_id = uuid4().hex
         credentials = self.store.list_credentials(module_id)
         if credential_id is not None:
             credentials = [item for item in credentials if item["credential_id"] == credential_id]
@@ -118,7 +121,11 @@ class TaskExecutor:
                     continue
                 status, message = "skipped", "没有找到绑定的游戏角色"
             detail = f"{info['name']}：{message}"
-            run_id = self.store.start_run(task_id, "", credential_id=current_id)
+            try:
+                run_id = self.store.start_run(task_id, "", credential_id=current_id, batch_id=batch_id)
+            except KeyError:
+                LOGGER.info("绑定在角色查询期间已被移除")
+                continue
             self.store.finish_run(run_id, status, detail)
             run_ids.append(run_id)
             if status == "failed":
@@ -127,7 +134,7 @@ class TaskExecutor:
         items: list[TaskItemResult] = []
         for account, credential in targets:
             try:
-                run_id, result = self.execute_account(task_id, account, credential)
+                run_id, result = self.execute_account(task_id, account, credential, batch_id=batch_id)
                 run_ids.append(run_id)
                 items.extend(result.items)
                 if result.status == "failed":

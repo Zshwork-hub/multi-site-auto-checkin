@@ -20,7 +20,7 @@ from typing import Any, Optional
 
 import requests
 
-from .base import DEFAULT_TIMEOUT, LOGGER, AccountSecret, get_account_secrets, safe_message
+from .base import DEFAULT_TIMEOUT, LOGGER, AccountSecret, get_account_secrets, read_with_retry, safe_message
 
 
 ROLE_URL = "https://api-takumi.mihoyo.com/binding/api/getUserGameRolesByCookie"
@@ -283,14 +283,15 @@ def _sign_role(
         return False, f"{label}: 无法读取当前签到活动，请稍后重试"
     params = {"act_id": act_id, "region": region, "uid": uid}
 
-    info = _json(
-        session.get(
+    def read_status():
+        return read_with_retry(lambda: _json(session.get(
             game.info_url,
             params=params,
             headers=_headers(account.value, game),
             timeout=DEFAULT_TIMEOUT,
-        )
-    )
+        )))
+
+    info = read_status()
     if info.get("retcode") != 0:
         return False, f"{label}: 查询状态失败（{_api_error(info)}）"
     info_data = info.get("data") or {}
@@ -307,14 +308,19 @@ def _sign_role(
     total_sign_day = int(info_data.get("total_sign_day") or 0)
     sign_url = f"{game.sign_url}?lang=zh-cn" if planet else game.sign_url
     _pause()
-    result = _json(
-        session.post(
+    try:
+        result = _json(session.post(
             sign_url,
             json=params,
             headers=_headers(account.value, game),
             timeout=DEFAULT_TIMEOUT,
-        )
-    )
+        ))
+    except (requests.Timeout, requests.ConnectionError):
+        confirmation = read_status()
+        signed = confirmation.get("data")
+        if confirmation.get("retcode") == 0 and isinstance(signed, dict) and signed.get("is_sign") is True:
+            return True, f"{label}: 今日已签到"
+        return False, f"{label}: 签到提交未确认，请核对状态后重试"
     if result.get("retcode") == -5003:
         return True, f"{label}: 今日已签到"
     if planet and result.get("retcode") in (1034, 10035):
@@ -339,9 +345,7 @@ def _sign_role(
         if risk_detected:
             return False, f"{label}: 触发验证码，请在米游社 App 完成验证后重试"
         # 星布谷地的写入回执有时没有 success 字段，独立查询确认实际签到状态。
-        confirmation = _json(session.get(
-            game.info_url, params=params, headers=_headers(account.value, game), timeout=DEFAULT_TIMEOUT,
-        ))
+        confirmation = read_status()
         signed = confirmation.get("data")
         if confirmation.get("retcode") != 0 or not isinstance(signed, dict) or signed.get("is_sign") is not True:
             return False, f"{label}: 米游社尚未确认签到，可在 App 核对"

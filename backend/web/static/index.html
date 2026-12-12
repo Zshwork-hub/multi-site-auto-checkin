@@ -4,8 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
   <title>个人签到台</title>
-  <link rel="stylesheet" href="/assets/styles.css">
-  <script src="/assets/app.js" defer></script>
+  <link rel="stylesheet" href="/assets/styles.css?v=2">
+  <script src="/assets/app.js?v=2" defer></script>
 </head>
 <body>
   <header id="workspace-header" class="masthead">
@@ -15,11 +15,15 @@
         <a href="#today" id="today-link" hidden>今日</a>
         <a href="#accounts">账号</a>
         <a href="#history">运行记录</a>
-        <button id="notification-settings" type="button" hidden>通知设置</button>
-        <a href="/assets/guide.html">使用指南</a>
         <a href="#admin" id="admin-link" hidden>管理台</a>
-        <a href="#admin-schedules" id="schedule-link" hidden>任务调度</a>
-        <button id="sign-out" type="button" hidden>退出登录</button>
+        <details id="workspace-menu">
+          <summary>更多</summary>
+          <div class="workspace-menu-items">
+            <button id="notification-settings" type="button" hidden>通知设置</button>
+            <a href="/assets/guide.html">使用指南</a>
+            <button id="sign-out" type="button" hidden>退出登录</button>
+          </div>
+        </details>
       </nav>
     </div>
   </header>
@@ -45,11 +49,12 @@
     </section>
     <p class="notice" id="platform-status" role="status">正在加载签到台…</p>
     <div id="workspace" hidden>
-    <section id="today" class="panel today-panel" aria-labelledby="today-title" hidden>
+    <section id="today" class="today-panel" aria-labelledby="today-title" hidden>
       <div class="section-heading">
         <h1 id="today-title">今日签到</h1>
         <span class="muted">北京时间</span>
       </div>
+      <p id="today-status" class="notice" role="status"></p>
       <div id="today-tasks"></div>
     </section>
     <section id="accounts" aria-labelledby="accounts-title">
@@ -76,11 +81,22 @@
       <div class="section-heading history-heading">
         <div>
           <h2 id="history-title">运行记录</h2>
-          <p class="muted">最近 50 条 · 北京时间</p>
+          <p class="muted">最近 7 天 · 北京时间</p>
         </div>
         <button id="refresh-history" type="button">刷新记录</button>
       </div>
+      <div class="history-filters">
+        <select id="history-account" aria-label="按绑定账号筛选"><option value="">全部账号</option></select>
+        <select id="history-task" aria-label="按任务筛选"><option value="">全部任务</option></select>
+        <label><input id="history-failed" type="checkbox"> 仅看失败</label>
+      </div>
+      <p id="history-status" class="notice" role="status"></p>
       <div id="run-list" class="panel" aria-live="polite" aria-busy="true"></div>
+      <button id="history-more" type="button" hidden>加载更多</button>
+      <details id="personal-schedule-issues" class="binding-details" hidden>
+        <summary>定时与通知异常</summary>
+        <div id="personal-schedule-issue-list"></div>
+      </details>
     </section>
     </div>
     <section id="admin" hidden>

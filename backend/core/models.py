@@ -68,3 +68,5 @@ class RunRecord:
     finished_at: datetime | None = None
     summary: str = ""
     credential_id: str = ""
+    credential_name: str = ""
+    batch_id: str = ""

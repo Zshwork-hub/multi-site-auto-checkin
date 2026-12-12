@@ -25,6 +25,7 @@ def main() -> int:
         store = UserStore(SQLitePlatformStore(args.database, master_key)).command_store(args.user)
     except ValueError as exc:
         parser.error(str(exc))
+    store.prune_runs()
     report = TaskExecutor(store, build_registry()).execute_task(args.task_id)
     print(f"{report.task_id} {report.status} {report.message}")
     for item in report.items:

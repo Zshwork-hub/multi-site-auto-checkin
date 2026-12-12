@@ -3,14 +3,10 @@
 from dataclasses import asdict
 from datetime import datetime, timedelta, timezone
 import time
-from zoneinfo import ZoneInfo
 
 from .registry import ModuleRegistry
-from .storage import SQLitePlatformStore
+from .storage import BEIJING, SQLitePlatformStore, run_history_start
 from .users import User
-
-
-BEIJING = ZoneInfo("Asia/Shanghai")
 
 
 class PlatformSettings:
@@ -46,6 +42,8 @@ class PlatformSettings:
             columns = {row["name"] for row in db.execute("PRAGMA table_info(scheduled_runs)")}
             if "interrupted_at" not in columns:
                 db.execute("ALTER TABLE scheduled_runs ADD COLUMN interrupted_at TEXT")
+            if "notification_status" not in columns:
+                db.execute("ALTER TABLE scheduled_runs ADD COLUMN notification_status TEXT")
 
     def catalog(self, user: User):
         with self.store._connection() as db:
@@ -132,19 +130,45 @@ class PlatformSettings:
 
     def scheduled_for_day(self, user_id, day):
         with self.store._connection() as db:
-            rows = db.execute("SELECT task_id, planned_at, started_at, status, interrupted_at FROM scheduled_runs "
+            rows = db.execute("SELECT task_id, planned_at, started_at, status, interrupted_at, notification_status FROM scheduled_runs "
                               "WHERE user_id = ? AND day = ?", (user_id, day)).fetchall()
         return {row["task_id"]: dict(row) for row in rows}
 
+    def recent_schedule_issues(self, user_id, limit=10):
+        with self.store._connection() as db:
+            rows = db.execute(
+                "SELECT task_id, planned_at, status, notification_status FROM scheduled_runs "
+                "WHERE user_id = ? AND day >= ? "
+                "AND (status IN ('missed', 'failed', 'interrupted') OR notification_status = 'failed') "
+                "ORDER BY planned_at DESC LIMIT ?", (user_id, run_history_start(datetime.now(BEIJING)).date().isoformat(), limit),
+            ).fetchall()
+        return [dict(row) for row in rows]
+
     @staticmethod
-    def due_at(task, now):
+    def last_plan(task, now):
         hour, minute = map(int, task["time"].split(":"))
         planned = now.replace(hour=hour, minute=minute, second=0, microsecond=0)
         if planned > now:
             planned -= timedelta(days=1)
-        if now < planned + timedelta(minutes=task["catchup_minutes"]):
-            return planned
-        return None
+        return planned
+
+    @classmethod
+    def due_at(cls, task, now):
+        planned = cls.last_plan(task, now)
+        return planned if now < planned + timedelta(minutes=task["catchup_minutes"]) else None
+
+    def record_missed(self, user_id, task_id, planned, now):
+        with self.store._connection() as db:
+            return db.execute(
+                "INSERT OR IGNORE INTO scheduled_runs (user_id, task_id, day, planned_at, started_at, status) "
+                "VALUES (?, ?, ?, ?, ?, 'missed')",
+                (user_id, task_id, planned.date().isoformat(), planned.isoformat(), now.isoformat()),
+            ).rowcount == 1
+
+    def set_notification_status(self, user_id, task_id, day, status):
+        with self.store._connection() as db:
+            db.execute("UPDATE scheduled_runs SET notification_status = ? WHERE user_id = ? AND task_id = ? AND day = ?",
+                       (status, user_id, task_id, day))
 
     def claim_due(self, user_id, task, now):
         planned = self.due_at(task, now)

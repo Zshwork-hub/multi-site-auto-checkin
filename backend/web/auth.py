@@ -39,7 +39,7 @@ def user_store(request: Request) -> UserStore:
 def current_user(request: Request, users: UserStore = Depends(user_store)) -> User:
     user = users.get_session(request.cookies.get(COOKIE_NAME, ""))
     if user is None:
-        raise HTTPException(401, "请登录签到台")
+        raise HTTPException(401, "请登录签到台", headers={"X-Checkin-Session": "expired"})
     return user
 
 
@@ -135,17 +135,40 @@ def list_users(q: str = "", users: UserStore = Depends(user_store)):
 
 
 @router.get("/api/admin/users/{user_id}", dependencies=[Depends(admin_user)])
-def inspect_user(user_id: str, users: UserStore = Depends(user_store)):
+def inspect_user(user_id: str, request: Request, users: UserStore = Depends(user_store)):
     record = next((entry for entry in users.list_users(user_id) if entry["id"] == user_id), None)
     if record is None:
         raise HTTPException(404, "找不到该用户")
     store = users.store.for_user(user_id)
+    bindings = store.list_credentials(include_paused=True)
+    runs_by_binding = {}
+    for binding in bindings:
+        credential_id = binding["credential_id"]
+        runs = store.list_runs(5, credential_id=credential_id)
+        if runs and runs[0].batch_id:
+            latest_batch = store.list_runs(credential_id=credential_id, batch_id=runs[0].batch_id)
+            failure = next((run for run in latest_batch if run.status in {"failed", "interrupted"}), None)
+            if failure and failure not in runs:
+                runs.append(failure)
+        runs_by_binding[credential_id] = runs
     return {
         "user": record,
-        "bindings": store.list_credentials(include_paused=True),
+        "bindings": bindings,
         "accounts": store.list_accounts(),
         "runs": store.list_runs(20),
+        "runs_by_binding": runs_by_binding,
+        "schedule_issues": request.app.state.settings.recent_schedule_issues(user_id),
     }
+
+
+@router.get("/api/admin/users/{user_id}/runs/{run_id}", dependencies=[Depends(admin_user)])
+def inspect_user_run(user_id: str, run_id: str, users: UserStore = Depends(user_store)):
+    store = users.store.for_user(user_id)
+    try:
+        run = store.get_run(run_id)
+    except KeyError:
+        raise HTTPException(404, "找不到该运行记录") from None
+    return {"run": run, "items": store.get_run_items(run_id)}
 
 
 @router.put("/api/admin/users/{user_id}/access", dependencies=[Depends(admin_user)])

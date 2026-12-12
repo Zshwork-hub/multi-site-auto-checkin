@@ -80,6 +80,13 @@ def update(args):
     rejected = args.state / "rejected-image"
     rollback_image = "checkin-platform-rollback:previous"
     pending = args.state / "pending-image"
+    active = args.state / "compose.active.yaml"
+
+    def save_active(selected_image):
+        staged = active.with_suffix(".tmp")
+        staged.write_text("services:\n  checkin:\n    image: " + json.dumps(selected_image)
+                          + "\n    build: !reset null\n", encoding="utf-8")
+        staged.replace(active)
 
     def start(selected_image):
         command(
@@ -103,6 +110,7 @@ def update(args):
     def rollback():
         image = pending.read_text()
         start(rollback_image)
+        save_active(rollback_image)
         rejected.write_text(image)
         pending.unlink()
 
@@ -110,18 +118,21 @@ def update(args):
         print("Recovering an interrupted update.", flush=True)
         rollback()
 
-    release = latest_release(args.repository)
-    if release is None:
-        return
-    tag, image, revision = release
     container = command(*compose, "ps", "-q", "checkin", capture=True)
     if not container:
         raise RuntimeError("The checkin container must be running before an update")
     previous_config, previous_id = command(
         "docker", "inspect", "--format", "{{.Config.Image}} {{.Image}}", container, capture=True,
     ).split()
+    if not active.exists():
+        save_active(previous_config)
+    release = latest_release(args.repository)
+    if release is None:
+        return
+    tag, image, revision = release
     local_image = f"checkin-platform-source:{image.split('@sha256:', 1)[1]}"
     if previous_config in (image, local_image) or (rejected.exists() and rejected.read_text().strip() == image):
+        save_active(previous_config)
         return
 
     print(f"Pulling {tag}", flush=True)
@@ -162,6 +173,7 @@ def update(args):
         print(f"Health check failed for {tag}. Restoring the previous image.", flush=True)
         rollback()
         raise
+    save_active(selected_image)
     rejected.unlink(missing_ok=True)
     pending.unlink()
     print(f"Deployed {tag} ({revision[:7]})", flush=True)
