@@ -1,0 +1,4 @@
+services:
+  checkin:
+    image: ${CHECKIN_RELEASE_IMAGE:?Set the release image}
+    build: !reset null

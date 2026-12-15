@@ -1,0 +1,228 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
+  <title>个人签到台</title>
+  <link rel="stylesheet" href="/assets/styles.css?v=5">
+  <script src="/assets/app.js?v=5" defer></script>
+</head>
+<body>
+  <header id="workspace-header" class="masthead">
+    <div class="frame masthead-inner">
+      <a class="brand" href="/">个人签到台</a>
+      <nav id="workspace-nav" aria-label="页面导航" hidden>
+        <a href="#today" id="today-link" hidden>今日</a>
+        <a href="#accounts">账号</a>
+        <a href="#history">运行记录</a>
+        <a href="#admin" id="admin-link" hidden>管理台</a>
+        <details id="workspace-menu" class="workspace-menu">
+          <summary>更多</summary>
+          <div class="workspace-menu-items">
+            <button id="notification-settings" type="button" hidden>通知设置</button>
+            <a href="/assets/guide.html">使用指南</a>
+            <button id="sign-out" type="button" hidden>退出登录</button>
+          </div>
+        </details>
+      </nav>
+    </div>
+  </header>
+
+  <main class="frame">
+    <section id="platform-auth" class="panel auth-panel" hidden>
+      <h1 id="auth-title">登录签到台</h1>
+      <form id="platform-login">
+        <label id="platform-name-label" for="platform-name">用户名</label>
+        <input id="platform-name" autocomplete="username" required maxlength="40">
+        <label for="platform-password">密码</label>
+        <input id="platform-password" type="password" autocomplete="current-password" required maxlength="128">
+        <p id="password-hint" class="muted" hidden>请使用至少 12 个字符。</p>
+        <div id="signup-check" hidden>
+          <label for="captcha-answer">图形验证码</label>
+          <div class="captcha-controls">
+            <img id="captcha-image" alt="五位验证码" width="172" height="54" hidden>
+            <button type="button" id="captcha-refresh">换一张</button>
+          </div>
+          <input id="captcha-answer" autocomplete="off" placeholder="输入图中字符，不分大小写" maxlength="5">
+        </div>
+        <p id="auth-status" class="notice" role="status"></p>
+        <div class="actions">
+          <button id="auth-submit" type="submit" class="primary">登录</button>
+          <button id="auth-switch" type="button">立即注册</button>
+          <a href="/assets/guide.html" target="_blank" rel="noopener">使用指南</a>
+        </div>
+      </form>
+    </section>
+    <p class="notice" id="platform-status" role="status">正在加载签到台…</p>
+    <div id="workspace" hidden>
+    <section id="today" class="today-panel" aria-labelledby="today-title" hidden>
+      <div class="section-heading">
+        <h1 id="today-title">今日签到</h1>
+        <span class="muted">北京时间</span>
+      </div>
+      <p id="today-status" class="notice" role="status"></p>
+      <div id="today-tasks"></div>
+    </section>
+    <section id="accounts" aria-labelledby="accounts-title">
+      <div class="section-heading">
+        <div>
+          <h2 id="accounts-title">米游社账号</h2>
+          <p id="account-count" class="muted">正在读取账号…</p>
+        </div>
+        <button id="add-account" class="primary" type="button">绑定账号</button>
+      </div>
+      <div id="account-toolbar" class="toolbar">
+        <div class="toolbar-filters">
+          <select id="module-select" aria-label="签到模块" hidden></select>
+          <select id="task-select" aria-label="签到任务" hidden></select>
+        </div>
+        <button id="run-all" type="button" disabled>全部签到</button>
+      </div>
+      <p id="account-status" class="notice" role="status"></p>
+      <div id="run-result" class="panel run-result" hidden></div>
+      <div id="account-list" class="account-list" aria-busy="true"></div>
+    </section>
+
+    <section id="history" aria-labelledby="history-title">
+      <div class="section-heading history-heading">
+        <div>
+          <h2 id="history-title">运行记录</h2>
+          <p class="muted">最近 7 天 · 北京时间</p>
+        </div>
+        <button id="refresh-history" type="button">刷新记录</button>
+      </div>
+      <div class="history-filters">
+        <select id="history-account" aria-label="按绑定账号筛选"><option value="">全部账号</option></select>
+        <select id="history-task" aria-label="按任务筛选"><option value="">全部任务</option></select>
+        <label><input id="history-failed" type="checkbox"> 仅看失败</label>
+      </div>
+      <p id="history-status" class="notice" role="status"></p>
+      <div id="run-list" class="panel" aria-live="polite" aria-busy="true"></div>
+      <button id="history-more" type="button" hidden>加载更多</button>
+      <details id="personal-schedule-issues" class="binding-details" hidden>
+        <summary>定时与通知异常</summary>
+        <div id="personal-schedule-issue-list"></div>
+      </details>
+    </section>
+    </div>
+    <section id="admin" hidden>
+      <div class="section-heading">
+        <h1>平台管理</h1>
+      </div>
+      <div class="admin-nav" role="group" aria-label="管理功能">
+        <button type="button" data-admin-view="admin-overview" aria-controls="admin-overview" aria-pressed="true">概览</button>
+        <button type="button" data-admin-view="admin-users-panel" aria-controls="admin-users-panel" aria-pressed="false">用户</button>
+        <button type="button" data-admin-view="admin-schedules" aria-controls="admin-schedules" aria-pressed="false">模块与调度</button>
+        <button type="button" data-admin-view="admin-security" aria-controls="admin-security" aria-pressed="false">安全防护</button>
+        <button type="button" data-admin-view="admin-platform" aria-controls="admin-platform" aria-pressed="false">平台设置</button>
+      </div>
+      <p class="notice" id="admin-status" role="status"></p>
+      <section id="admin-overview" class="panel admin-panel"></section>
+      <section id="admin-users-panel" class="panel admin-panel" hidden>
+          <h2>用户查询</h2>
+          <form id="user-search" class="search-form">
+            <label for="user-query">用户名、账号备注、模块编号或用户编号</label>
+            <div class="search-controls">
+              <input id="user-query" type="search" maxlength="80">
+              <button class="primary" type="submit">查询</button>
+            </div>
+          </form>
+          <div id="admin-users" aria-live="polite"></div>
+      </section>
+      <section id="admin-security" class="panel admin-panel" hidden></section>
+      <section id="admin-platform" class="panel admin-panel" hidden></section>
+      <section class="panel admin-panel" id="admin-schedules" hidden>
+        <h2>模块与任务调度</h2>
+        <p id="scheduler-status" class="muted">每日计划 · 北京时间</p>
+        <p id="schedule-feedback" class="notice schedule-feedback" role="status"></p>
+        <div id="schedule-list"></div>
+      </section>
+    </section>
+  </main>
+  <!-- ICP -->
+
+  <button id="back-to-top" type="button" hidden><span aria-hidden="true">↑</span> 返回顶部</button>
+
+  <dialog id="login-dialog" aria-labelledby="login-title">
+    <div class="dialog-heading">
+      <h2 id="login-title">添加米游社账号</h2>
+      <button id="close-login" class="quiet" type="button" autofocus>关闭</button>
+    </div>
+    <div class="dialog-body">
+    <div id="binding-options">
+    <label id="name-field" for="account-name">备注名称（选填）</label>
+    <input id="account-name" autocomplete="off" maxlength="80">
+    <div class="actions login-methods" aria-label="登录方式" role="group">
+      <button id="qr-mode" type="button" aria-pressed="true">扫码登录</button>
+      <button id="sms-mode" type="button" aria-pressed="false" hidden>短信验证码</button>
+      <button id="mihoyo-password-mode" type="button" aria-pressed="false" hidden>账号密码</button>
+      <button id="cookie-mode" type="button" aria-pressed="false">粘贴 Cookie</button>
+    </div>
+    </div>
+    <div id="qr-panel" class="qr-panel">
+      <p id="qr-help" class="muted">用米游社 App 扫码确认。也可截图后从相册识别。</p>
+      <img id="qr-image" width="208" height="208" alt="米游社登录二维码" hidden>
+      <button id="make-qr" class="primary" type="button">生成二维码</button>
+    </div>
+    <form id="cookie-panel" hidden>
+      <label for="cookie-value">完整 Cookie</label>
+      <textarea id="cookie-value" rows="4" maxlength="16400" required autocomplete="off" autocapitalize="off" spellcheck="false"></textarea>
+      <p class="muted">直接粘贴一整行。凭据会加密保存。</p>
+      <button id="save-cookie" class="primary" type="submit">保存并查找角色</button>
+    </form>
+    <form id="sms-panel" hidden>
+      <div>
+        <label for="mihoyo-mobile">中国大陆手机号</label>
+        <div class="sms-controls">
+          <input id="mihoyo-mobile" type="tel" inputmode="tel" autocomplete="tel-national" maxlength="15" required>
+          <button id="send-mihoyo-code" type="button">发送验证码</button>
+        </div>
+      </div>
+      <div id="mihoyo-code-field" hidden>
+        <label for="mihoyo-code">短信验证码</label>
+        <input id="mihoyo-code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="[0-9]{6}" required disabled>
+        <button id="verify-mihoyo-code" class="primary" type="submit">验证并绑定</button>
+      </div>
+    </form>
+    <form id="mihoyo-password-panel" hidden>
+      <label for="mihoyo-username">米游社登录账号</label>
+      <input id="mihoyo-username" autocomplete="off" maxlength="254" required>
+      <label for="mihoyo-password">米游社密码</label>
+      <input id="mihoyo-password" type="password" autocomplete="off" maxlength="256" required>
+      <p class="muted">密码仅用于本次登录。登录凭据会加密保存。</p>
+      <button id="submit-mihoyo-password" class="primary" type="submit">登录并绑定</button>
+    </form>
+    <div id="mihoyo-verification" hidden>
+      <div class="verification-heading">
+        <h3>安全验证</h3>
+        <button id="cancel-mihoyo-verification" class="quiet" type="button">返回登录</button>
+      </div>
+      <iframe id="mihoyo-verification-frame" title="米游社安全验证" sandbox="allow-scripts allow-popups" referrerpolicy="no-referrer"></iframe>
+    </div>
+    <form id="password-panel" hidden>
+      <label for="site-email">站点登录账号</label>
+      <input id="site-email" required maxlength="254" autocomplete="off">
+      <label for="site-password">站点密码</label>
+      <input id="site-password" type="password" required maxlength="256" autocomplete="new-password">
+      <button id="save-password" class="primary" type="submit">保存登录</button>
+    </form>
+    </div>
+    <p id="login-status" class="notice dialog-status" role="status"></p>
+  </dialog>
+
+  <dialog id="run-dialog" aria-labelledby="run-title">
+    <div class="dialog-heading">
+      <h2 id="run-title">签到详情</h2>
+      <form method="dialog"><button class="quiet" type="submit">关闭</button></form>
+    </div>
+    <div id="run-detail" class="dialog-body" aria-live="polite"></div>
+  </dialog>
+  <dialog id="admin-dialog" aria-labelledby="admin-dialog-title">
+    <div class="dialog-heading">
+      <h2 id="admin-dialog-title"></h2>
+      <form method="dialog"><button class="quiet" type="submit">关闭</button></form>
+    </div>
+    <div id="admin-dialog-body" class="dialog-body"></div>
+  </dialog>
+</body>
+</html>
