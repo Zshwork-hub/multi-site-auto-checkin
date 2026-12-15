@@ -106,6 +106,10 @@ def create_app(
     if not multiuser and users is not None and users.initialized():
         raise RuntimeError("此数据库已启用用户登录，请设置 PLATFORM_MULTIUSER=1")
     public_host = os.getenv("PLATFORM_PUBLIC_HOST", "").strip()
+    local_hosts = ["localhost", "127.0.0.1"]
+    allowed_hosts = [public_host] if public_host else local_hosts
+    if public_host and os.getenv("PLATFORM_LOCAL_TUNNEL") == "1":
+        allowed_hosts += local_hosts
     if public_host and not multiuser:
         raise RuntimeError("公网部署需要多人模式")
     settings = PlatformSettings(store, executor.registry) if multiuser and executor else None
@@ -149,7 +153,8 @@ def create_app(
     @app.middleware("http")
     async def protect_local_api(request: Request, call_next):
         is_api = request.url.path.startswith("/api/")
-        if public_host and request.url.scheme != "https" and request.url.path != "/health":
+        if (public_host and request.url.hostname not in local_hosts
+                and request.url.scheme != "https" and request.url.path != "/health"):
             return JSONResponse({"detail": "请使用 HTTPS 地址"}, status_code=400)
         if is_api:
             origin = request.headers.get("origin")
@@ -163,7 +168,7 @@ def create_app(
             response.headers["Cache-Control"] = "no-store"
         return response
 
-    app.add_middleware(TrustedHostMiddleware, allowed_hosts=[public_host] if public_host else ["localhost", "127.0.0.1"])
+    app.add_middleware(TrustedHostMiddleware, allowed_hosts=allowed_hosts)
 
     @app.exception_handler(RequestValidationError)
     async def invalid_request(_request: Request, _error: RequestValidationError):

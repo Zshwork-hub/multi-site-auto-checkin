@@ -15,6 +15,7 @@ services:
       PLATFORM_PUBLIC_HOST: ${PLATFORM_PUBLIC_HOST:?Set the public hostname}
       PLATFORM_SCHEDULER: ${PLATFORM_SCHEDULER:-0}
       PLATFORM_ICP_NUMBER: ${PLATFORM_ICP_NUMBER:-}
+      PLATFORM_LOCAL_TUNNEL: ${PLATFORM_LOCAL_TUNNEL:-0}
     volumes:
       - checkin_data:/app/data
     healthcheck:
