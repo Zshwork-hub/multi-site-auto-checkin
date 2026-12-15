@@ -6,7 +6,7 @@
 
 给个人和小团队自托管的多账号签到工具。服务器按北京时间执行任务，关掉电脑也能继续运行。打开「今日」看完成进度，需要处理时再收微信提醒。
 
-[使用签到台](#使用签到台) · [自己部署](#自己部署) · [管理模块](#管理模块) · [Web 版本源码](https://github.com/Zshwork-hub/multi-site-auto-checkin/tree/checkin-v0.2.0)
+[使用签到台](#使用签到台) · [自己部署](#自己部署) · [管理模块](#管理模块) · [Web 版本源码](https://github.com/Zshwork-hub/multi-site-auto-checkin/tree/main/backend)
 
 ## 使用签到台
 
@@ -19,7 +19,7 @@
 
 | 遇到的情况 | 在哪里处理 |
 | --- | --- |
-| 新建了游戏角色 | 在对应账号的「更多操作」里刷新角色 |
+| 新建了游戏角色 | 在对应账号卡片点「更新游戏角色」 |
 | 某个账号登录失效 | 仅对该账号执行「更新登录」，保留原有绑定 |
 | 想查哪次没签上 | 在「运行记录」选账号，勾选「仅看失败」 |
 
@@ -30,7 +30,7 @@
 准备一台安装了 Docker Engine 和 Docker Compose v2 的 Linux 主机。将域名解析到这台主机，确保 TCP 80 和 443 可用。以下命令使用带 Web 服务的版本，适用于首次安装。
 
 ```bash
-git clone --branch checkin-v0.2.0 --depth 1 https://github.com/Zshwork-hub/multi-site-auto-checkin.git
+git clone --branch main --depth 1 https://github.com/Zshwork-hub/multi-site-auto-checkin.git
 cd multi-site-auto-checkin
 ```
 
