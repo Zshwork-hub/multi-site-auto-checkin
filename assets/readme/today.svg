@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="306" viewBox="0 0 1200 306" role="img" aria-labelledby="title desc">
+  <title id="title">个人签到台 · 米游社定时任务示例</title>
+  <desc id="desc">每天北京时间 07:15，服务器为两个绑定账号执行签到。完成后在今日查看进度。</desc>
+  <rect width="1200" height="306" rx="24" fill="#f4f6f2"/>
+  <g font-family="system-ui, PingFang SC, Microsoft YaHei, sans-serif">
+    <g fill="#172b28">
+      <text x="58" y="116" font-size="78" font-weight="700">个人签到台</text>
+      <text x="62" y="185" font-size="36" fill="#4d615a">多账号 · 定时签到</text>
+      <path d="M64 239h326" stroke="#17634f" stroke-width="4" stroke-linecap="round"/>
+      <circle cx="64" cy="239" r="8" fill="#17634f"/>
+      <circle cx="390" cy="239" r="8" fill="#17634f"/>
+    </g>
+    <g transform="translate(548 36)">
+      <rect width="612" height="234" rx="24" fill="#fff"/>
+      <text x="36" y="70" font-size="39" font-weight="700" fill="#172b28">米游社</text>
+      <text x="574" y="69" font-size="36" text-anchor="end" fill="#4d615a">07:15</text>
+      <path d="M38 104h536" stroke="#f4f6f2" stroke-width="5"/>
+      <circle cx="69" cy="169" r="34" fill="#17634f"/>
+      <path d="M52 169l12 12 23-25" stroke="#fff" stroke-width="7" fill="none" stroke-linejoin="round" stroke-linecap="round"/>
+      <text x="128" y="185" font-size="44" fill="#17634f" font-weight="600">已完成 2/2 个账号</text>
+    </g>
+  </g>
+</svg>
