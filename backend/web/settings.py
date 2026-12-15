@@ -8,6 +8,7 @@ from pydantic import BaseModel, Field, SecretStr
 
 from backend.core.settings import BEIJING, PlatformSettings
 from backend.core.users import User
+from backend.core import protection as guard
 from signers.base import push_message
 
 from .auth import admin_user, current_user
@@ -36,6 +37,75 @@ class NotificationInput(BaseModel):
 
 def settings_store(request: Request) -> PlatformSettings:
     return request.app.state.settings
+
+
+class ModuleLimits(BaseModel):
+    audience: Literal["all", "admin", "paused", "existing", "selected"]
+    quota: guard.Quota
+
+
+class Permission(BaseModel):
+    access: Literal["default", "allow", "deny"]
+
+
+@router.get("/api/admin/protection")
+def overview(request: Request, admin: User = Depends(admin_user), settings=Depends(settings_store)):
+    daily = request.app.state.daily
+    with daily.lock:
+        active, queued = len(daily.active), len(daily.queued)
+    modules = settings.catalog(admin)
+    with settings.store._connection() as db:
+        stats = dict(db.execute("""SELECT status,COUNT(*) FROM scheduled_runs
+            WHERE day=? GROUP BY status""", (datetime.now(BEIJING).date().isoformat(),)))
+        return {
+            "results": stats,
+            "policy": guard.config(db), "users": db.execute("SELECT COUNT(*) FROM platform_users").fetchone()[0],
+            "today": guard.count(db, "registrations"), "failures": guard.count(db, "failures"),
+            "active": active, "queued": queued, "protected": bool(guard.count(db, "pause")),
+            "events": [dict(r) for r in db.execute("SELECT at,message FROM guard_events ORDER BY id DESC LIMIT 10")],
+            "modules": [dict(id=m["module_id"], name=m["display_name"], audience=m["audience"],
+                             quota=guard.config(db, m["module_id"]), usage=guard.usage(db, m["module_id"]))
+                        for m in modules],
+        }
+
+
+@router.put("/api/admin/protection", dependencies=[Depends(admin_user)])
+def change_policy(payload: guard.Policy, settings=Depends(settings_store)):
+    with settings.store._connection() as db:
+        guard.save(db, payload)
+    return {"status": "ok"}
+
+
+@router.put("/api/admin/limits/{module}", dependencies=[Depends(admin_user)])
+def limits(module: str, payload: ModuleLimits, settings=Depends(settings_store)):
+    with settings.store._connection() as db:
+        if not db.execute("UPDATE module_audience SET audience=? WHERE module_id=?",
+                          (payload.audience, module)).rowcount:
+            raise HTTPException(404, "模块不存在")
+        guard.save(db, payload.quota, module)
+    return {"status": "ok"}
+
+
+@router.get("/api/admin/limits/{module}/members", dependencies=[Depends(admin_user)])
+def members(module: str, settings=Depends(settings_store)):
+    with settings.store._connection() as db:
+        return [dict(r) for r in db.execute("""SELECT u.id,u.username,a.allowed,COUNT(c.id) AS bindings
+            FROM platform_users u LEFT JOIN module_access a ON a.owner=u.id AND a.module=?
+            LEFT JOIN credentials c ON c.owner_id=u.id AND c.module_id=?
+            WHERE u.role='user' GROUP BY u.id ORDER BY bindings DESC,u.username""", (module, module))]
+
+
+@router.put("/api/admin/limits/{module}/members/{owner}", dependencies=[Depends(admin_user)])
+def permission(module: str, owner: str, payload: Permission, settings=Depends(settings_store)):
+    with settings.store._connection() as db:
+        if not db.execute("""SELECT 1 FROM platform_users, module_audience
+                WHERE id=? AND role='user' AND module_id=?""", (owner, module)).fetchone():
+            raise HTTPException(404, "找不到用户或模块")
+        if payload.access == "default":
+            db.execute("DELETE FROM module_access WHERE module=? AND owner=?", (module, owner))
+        else:
+            db.execute("INSERT OR REPLACE INTO module_access VALUES(?,?,?)", (module, owner, payload.access == "allow"))
+    return {"status": "ok"}
 
 
 @router.get("/api/catalog")
@@ -110,6 +180,7 @@ def test_notification(user: User = Depends(current_user), settings: PlatformSett
         raise HTTPException(400, "请先保存自己的 PushPlus 推送码")
     if not settings.claim_notification_test(user.id):
         raise HTTPException(429, "请间隔一分钟再发送测试")
+    guard.cooldown(settings.store, "push:" + user.id, 3600, 5)
     sent, _ = push_message("收到这条消息即表示微信通知可用。", title="签到台测试",
                            token=settings.notification_token(token))
     if not sent:

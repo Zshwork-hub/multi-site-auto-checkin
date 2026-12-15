@@ -7,6 +7,7 @@ import time
 from .registry import ModuleRegistry
 from .storage import BEIJING, SQLitePlatformStore, run_history_start
 from .users import User
+from . import protection as guard
 
 
 class PlatformSettings:
@@ -45,16 +46,25 @@ class PlatformSettings:
             if "notification_status" not in columns:
                 db.execute("ALTER TABLE scheduled_runs ADD COLUMN notification_status TEXT")
 
+            guard.initialize(db)
+            db.executemany("INSERT OR IGNORE INTO module_audience VALUES(?,?)",
+                           [(m.module_id, m.default_audience) for m in registry.list_manifests()])
+            store.enforce_limits = bool(db.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='platform_users'"
+            ).fetchone())
+
     def catalog(self, user: User):
         with self.store._connection() as db:
             audiences = dict(db.execute("SELECT module_id, audience FROM module_audience"))
+            visible = {mid for mid, mode in audiences.items()
+                       if guard.permitted(db, mid, user.id, user.role, mode)}
             schedules = {row["task_id"]: row for row in db.execute("SELECT * FROM task_schedules")}
             preferences = dict(db.execute("SELECT task_id, enabled FROM personal_tasks WHERE user_id = ?", (user.id,)))
         tasks = self.registry.tasks()
         result = []
         for manifest in self.registry.list_manifests():
             audience = audiences.get(manifest.module_id, manifest.default_audience)
-            if user.role != "admin" and audience != "all":
+            if manifest.module_id not in visible:
                 continue
             module = {**asdict(manifest), "audience": audience, "tasks": []}
             for task in tasks.values():

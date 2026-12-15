@@ -25,6 +25,7 @@ from backend.core.plugin import CredentialRejected, PartialDiscovery
 from backend.core.storage import CredentialChanged, SQLitePlatformStore
 from backend.core.users import AuthenticationBusy, UserStore
 from backend.core.daily import DailyTasks, TaskBusy
+from backend.core import protection as guard
 from backend.core.settings import BEIJING, PlatformSettings
 from backend.modules.registry import build_registry
 from backend.modules.mihoyo.qr_login import MiHoYoQRLoginService, QRLoginError
@@ -140,6 +141,7 @@ def create_app(
                   openapi_url=None if public_host else "/openapi.json")
     app.state.users = users
     app.state.settings = settings
+    app.state.daily = daily
     app.state.qr_modules = frozenset(services)
     app.state.mihoyo_web_login = mihoyo_login is not None
     if multiuser:
@@ -153,6 +155,11 @@ def create_app(
     @app.middleware("http")
     async def protect_local_api(request: Request, call_next):
         is_api = request.url.path.startswith("/api/")
+        if is_api and request.method in {"POST", "PUT", "PATCH"}:
+            length = request.headers.get("content-length", "")
+            if request.headers.get("transfer-encoding") or (length and (
+                    len(length) > 6 or not length.isdecimal() or int(length) > 65536)):
+                return JSONResponse({"detail": "请检查请求大小"}, status_code=413)
         if (public_host and request.url.hostname not in local_hosts
                 and request.url.scheme != "https" and request.url.path != "/health"):
             return JSONResponse({"detail": "请使用 HTTPS 地址"}, status_code=400)
@@ -177,6 +184,15 @@ def create_app(
     @app.exception_handler(AuthenticationBusy)
     async def authentication_busy(_request: Request, _error: AuthenticationBusy):
         return JSONResponse({"detail": "登录服务繁忙，请稍后重试"}, status_code=503)
+
+    @app.exception_handler(guard.Limited)
+    async def limit_error(_request, error):
+        return JSONResponse({"detail": str(error)}, status_code=429)
+
+    def check_new(module_id, current, replace_id=None):
+        if multiuser and not replace_id:
+            with store._connection() as db:
+                guard.check_binding(db, module_id, current.owner_id)
 
     icp = os.getenv("PLATFORM_ICP_NUMBER", "").strip()
     footer = (
@@ -240,6 +256,8 @@ def create_app(
 
     def save_binding(current, module_id, payload, user, credential_id=None):
         module = available_module(module_id, user)
+        if multiuser:
+            guard.cooldown(store, "binding:" + user.id, 60, 10)
         name = payload.name.strip() or module["display_name"] + "账号"
         if payload.password is not None:
             if "password" not in module["credential_types"] or not payload.email.strip() or not payload.password.get_secret_value():
@@ -266,7 +284,9 @@ def create_app(
         return {"login_required": multiuser, "scheduler_enabled": bool(daily and daily.scheduler.running)}
 
     @app.get("/api/modules")
-    def list_modules() -> list[dict[str, Any]]:
+    def list_modules(user=viewer_dependency) -> list[dict[str, Any]]:
+        if settings:
+            return settings.catalog(user)
         if executor is None:
             return []
         return [
@@ -283,7 +303,9 @@ def create_app(
         ]
 
     @app.get("/api/tasks")
-    def list_tasks() -> list[dict[str, Any]]:
+    def list_tasks(user=viewer_dependency) -> list[dict[str, Any]]:
+        if settings:
+            return [task for module in settings.catalog(user) for task in module["tasks"]]
         if executor is None:
             return []
         tasks: list[dict[str, Any]] = []
@@ -355,8 +377,13 @@ def create_app(
             if binding is None:
                 raise KeyError(credential_id)
             available_module(binding["module_id"], user)
+            if multiuser:
+                guard.cooldown(store, "sync-user:" + user.id, 60, 10)
+                with store._connection() as db:
+                    interval = guard.config(db).sync
+                guard.cooldown(store, f"sync:{user.id}:{credential_id}", interval)
             profiles = runner.sync_credential_accounts(credential_id)
-        except HTTPException:
+        except (HTTPException, guard.Limited):
             raise
         except KeyError as exc:
             raise HTTPException(status_code=404, detail="找不到该账号") from exc
@@ -453,6 +480,9 @@ def create_app(
         if service is None:
             raise HTTPException(status_code=404, detail="模块不支持二维码登录")
         available_module(module_id, user)
+        check_new(module_id, current, payload and payload.credential_id)
+        if multiuser:
+            guard.cooldown(store, "qr:" + user.id, 60, 3)
         if payload and payload.credential_id and not any(
             row["credential_id"] == payload.credential_id
             for row in current.list_credentials(module_id)
@@ -509,12 +539,21 @@ def create_app(
     @app.post("/api/modules/mihoyo/web-login")
     async def start_web_login(payload: MiHoYoLoginInput, current=storage_dependency, user=viewer_dependency):
         service = web_login_service(user)
+        check_new("mihoyo", current, payload.credential_id)
         account = payload.account.strip()
         password = payload.password.get_secret_value()
         if payload.method == "sms":
             account = account.removeprefix("+86").strip()
             if len(account) != 11 or not account.isascii() or not account.isdecimal() or not account.startswith("1"):
                 raise HTTPException(422, "请输入中国大陆手机号")
+            if multiuser:
+                with store._connection() as db:
+                    db.execute("BEGIN IMMEDIATE")
+                    key = guard.fingerprint(db, "sms:" + account)
+                    if (not guard.hit(db, "otp:" + key, 1, 60)
+                            or not guard.hit(db, "day:" + key, guard.config(db).sms)
+                            or not guard.hit(db, "sender:" + user.id, 10)):
+                        raise guard.Limited("短信请求过于频繁或已达今日上限")
         elif not account or not password:
             raise HTTPException(422, "请输入米游社账号和密码")
         if payload.credential_id and not any(

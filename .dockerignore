@@ -6,3 +6,8 @@
 !signers/**
 **/__pycache__/
 **/*.pyc
+**/tests/**
+**/test_*.py
+**/*.db
+**/*.sqlite*
+**/.env*

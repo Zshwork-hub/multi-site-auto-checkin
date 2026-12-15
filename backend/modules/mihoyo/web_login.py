@@ -22,6 +22,7 @@ from genshin.models.auth.geetest import (
 from pydantic import ValidationError
 
 from backend.core.storage import SQLitePlatformStore
+from backend.core.protection import Limited
 
 
 LOGGER = logging.getLogger("checkin.platform.mihoyo.web_login")
@@ -159,7 +160,7 @@ class MiHoYoWebLogin:
             raise WebLoginError(502, "米游社返回了无法识别的登录凭据或验证数据") from None
         except KeyError:
             raise WebLoginError(409, "登录流程已变化，或要更新的绑定已不可用，请重新开始") from None
-        except WebLoginError:
+        except (WebLoginError, Limited):
             raise
         except Exception as exc:
             LOGGER.warning("米游社网页登录发生未分类异常，类型=%s", type(exc).__name__)

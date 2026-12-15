@@ -16,7 +16,7 @@ def main() -> None:
     uvicorn.run(
         "backend.web.app:create_app", host=args.host, port=args.port, factory=True, access_log=False,
         forwarded_allow_ips=os.getenv("PLATFORM_TRUSTED_PROXIES", "127.0.0.1"),
-        timeout_graceful_shutdown=35, workers=1,
+        timeout_graceful_shutdown=35, workers=1, limit_concurrency=100,
     )
 
 

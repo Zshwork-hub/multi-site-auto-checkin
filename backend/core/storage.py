@@ -41,6 +41,7 @@ class SQLitePlatformStore:
         self.database_path.parent.mkdir(parents=True, exist_ok=True)
         self._cipher = Fernet(master_key)
         self.owner_id: str | None = None
+        self.enforce_limits = False
         self._initialize()
 
     def for_user(self, user_id: str) -> SQLitePlatformStore:
@@ -224,6 +225,10 @@ class SQLitePlatformStore:
         now = datetime.now(timezone.utc).isoformat()
         encrypted = self._cipher.encrypt(value.encode("utf-8"))
         with self._connection() as connection:
+            if self.owner_id and self.enforce_limits:
+                from .protection import check_binding
+                connection.execute("BEGIN IMMEDIATE")
+                check_binding(connection, module_id, self.owner_id)
             connection.execute(
                 """
                 INSERT INTO credentials

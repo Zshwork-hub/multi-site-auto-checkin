@@ -5,6 +5,10 @@ from pydantic import BaseModel, Field, SecretStr
 
 from backend.core.storage import SQLitePlatformStore
 from backend.core.users import SESSION_TTL, User, UserStore
+from backend.core import protection as guard
+from .captcha import Captchas
+
+captchas = Captchas()
 
 
 COOKIE_NAME = "checkin_session"
@@ -17,7 +21,8 @@ class LoginForm(BaseModel):
 
 
 class RegistrationForm(LoginForm):
-    code: SecretStr = Field(max_length=128)
+    challenge: str = Field(max_length=64)
+    answer: str = Field(max_length=8)
 
 
 class ResetForm(BaseModel):
@@ -40,6 +45,10 @@ def current_user(request: Request, users: UserStore = Depends(user_store)) -> Us
     user = users.get_session(request.cookies.get(COOKIE_NAME, ""))
     if user is None:
         raise HTTPException(401, "请登录签到台", headers={"X-Checkin-Session": "expired"})
+    if user.role != "admin":
+        with users.store._connection() as db:
+            if guard.config(db).maintenance:
+                raise HTTPException(503, "平台维护中，请稍后再试")
     return user
 
 
@@ -60,7 +69,7 @@ def set_session(request: Request, response: Response, user: User, token: str) ->
 
 
 def limit_auth(request: Request, users: UserStore = Depends(user_store)):
-    if not users.allow_auth_attempt(request.client.host if request.client else "unknown"):
+    if not users.allow_auth_attempt(request.url.path + ":" + (request.client.host if request.client else "unknown")):
         raise HTTPException(429, "尝试次数过多，请一分钟后重试")
 
 
@@ -69,14 +78,49 @@ def login(form: LoginForm, request: Request, response: Response, users: UserStor
     result = users.login(form.username, form.password.get_secret_value())
     if result is None:
         raise HTTPException(401, "用户名或密码有误")
+    if result[0].role != "admin":
+        with users.store._connection() as db:
+            maintenance = guard.config(db).maintenance
+        if maintenance:
+            users.logout(result[1])
+            raise HTTPException(503, "平台维护中，请稍后再试")
     return set_session(request, response, *result)
+
+
+def registration_source(request: Request, users: UserStore = Depends(user_store)):
+    with users.store._connection() as db:
+        return guard.fingerprint(db, request.client.host if request.client else "unknown")
+
+
+@router.get("/api/auth/captcha")
+def captcha(users: UserStore = Depends(user_store), source=Depends(registration_source)):
+    return captchas.issue(users.store, source)
 
 
 @router.post("/api/auth/register", status_code=201, dependencies=[Depends(limit_auth)])
 def register(form: RegistrationForm, request: Request, response: Response, users: UserStore = Depends(user_store)):
+    source = registration_source(request, users)
+    with users.store._connection() as db:
+        db.execute("BEGIN IMMEDIATE")
+        policy = guard.check_open(db)
+        if guard.count(db, "ban:" + source):
+            raise guard.Limited("当前网络注册暂时受限，请稍后再试")
+        flooded = not guard.hit(db, "signup-attempts", 60, 60)
+        if flooded:
+            guard.pause(db, "一分钟注册请求超过 60 次")
+    if flooded:
+        raise guard.Limited("注册保护已开启，请稍后再试")
     try:
-        user, token = users.register(form.code.get_secret_value(), form.username, form.password.get_secret_value())
+        if not captchas.verify(form.challenge, form.answer, source):
+            raise ValueError("验证码错误或已失效，请重新输入")
+        user, token = users.signup(form.username, form.password.get_secret_value(), source)
     except ValueError as exc:
+        with users.store._connection() as db:
+            db.execute("BEGIN IMMEDIATE")
+            guard.hit(db, "fail:" + source, policy.failures, 600)
+            if guard.count(db, "fail:" + source) >= policy.failures:
+                guard.hit(db, "ban:" + source, 1, policy.ban_minutes * 60)
+            guard.hit(db, "failures", 1000000)
         raise HTTPException(400, str(exc)) from exc
     return set_session(request, response, user, token)
 
@@ -112,21 +156,6 @@ def logout(request: Request, response: Response, users: UserStore = Depends(user
     return {"status": "ok"}
 
 
-@router.get("/api/admin/invites", dependencies=[Depends(admin_user)])
-def list_invites(users: UserStore = Depends(user_store)):
-    return users.list_invites()
-
-
-@router.post("/api/admin/invites", status_code=201, dependencies=[Depends(admin_user)])
-def create_invite(users: UserStore = Depends(user_store)):
-    return users.create_invite()
-
-
-@router.delete("/api/admin/invites/{invite_id}", dependencies=[Depends(admin_user)])
-def revoke_invite(invite_id: str, users: UserStore = Depends(user_store)):
-    if not users.revoke_invite(invite_id):
-        raise HTTPException(404, "找不到可撤销的邀请")
-    return {"status": "revoked"}
 
 
 @router.get("/api/admin/users", dependencies=[Depends(admin_user)])

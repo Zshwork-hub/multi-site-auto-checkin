@@ -13,6 +13,7 @@ from threading import BoundedSemaphore
 from uuid import uuid4
 
 from .storage import SQLitePlatformStore
+from . import protection as guard
 
 
 INVITE_TTL = 86400
@@ -48,8 +49,8 @@ def _password_hash(password: str, salt: bytes) -> bytes:
 
 
 def _validate_password(password: str) -> None:
-    if not 12 <= len(password) <= 128 or not password.strip():
-        raise ValueError("密码须为 12 至 128 个字符")
+    if not 12 <= len(password) <= 64 or not password.strip():
+        raise ValueError("密码须为 12 至 64 个字符")
 
 
 def _username(value: str) -> str:
@@ -85,9 +86,14 @@ class UserStore:
                     expires_at INTEGER NOT NULL
                 );
             """)
+            guard.initialize(db)
+            db.commit()
             db.execute("BEGIN IMMEDIATE")
             if "enabled" not in {row["name"] for row in db.execute("PRAGMA table_info(platform_users)")}:
                 db.execute("ALTER TABLE platform_users ADD COLUMN enabled INTEGER NOT NULL DEFAULT 1")
+            for column in ("registered_at", "last_login"):
+                if column not in {row["name"] for row in db.execute("PRAGMA table_info(platform_users)")}:
+                    db.execute(f"ALTER TABLE platform_users ADD COLUMN {column} INTEGER")
 
     def initialized(self) -> bool:
         with self.store._connection() as db:
@@ -126,9 +132,9 @@ class UserStore:
 
     @staticmethod
     def _insert_user(db: sqlite3.Connection, user: User, salt: bytes, password_hash: bytes) -> None:
-        db.execute("INSERT INTO platform_users (id, username, username_key, role, salt, password_hash) "
-                   "VALUES (?, ?, ?, ?, ?, ?)",
-                   (user.id, user.username, user.username.casefold(), user.role, salt, password_hash))
+        db.execute("INSERT INTO platform_users (id, username, username_key, role, salt, password_hash, registered_at) "
+                   "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                   (user.id, user.username, user.username.casefold(), user.role, salt, password_hash, int(time.time())))
 
     def create_invite(self) -> dict:
         code = secrets.token_urlsafe(24)
@@ -177,6 +183,22 @@ class UserStore:
             db.execute("UPDATE platform_invites SET used_by = ? WHERE id = ?", (user.id, invite["id"]))
             token = self._new_session(db, user.id)
         return user, token
+
+    def signup(self, username, password, source):
+        if not re.fullmatch(r"[\w.-]{3,16}", username.strip()):
+            raise ValueError("用户名须为 3 至 16 个字符，可用文字、数字、下划线、点或短横线")
+        user, salt, digest = self._new_user(username, password, "user")
+        with self.store._connection() as db:
+            db.execute("BEGIN IMMEDIATE")
+            policy = guard.check_open(db)
+            if not guard.hit(db, "signup:" + source, policy.per_ip):
+                raise guard.Limited("当前网络今日注册名额已满")
+            guard.hit(db, "registrations", policy.daily)
+            try:
+                self._insert_user(db, user, salt, digest)
+            except sqlite3.IntegrityError:
+                raise ValueError("这个用户名已被占用") from None
+            return user, self._new_session(db, user.id)
 
     def login(self, username: str, password: str) -> tuple[User, str] | None:
         if len(password) > 128:
@@ -240,6 +262,7 @@ class UserStore:
         token = secrets.token_urlsafe(32)
         now = int(time.time())
         db.execute("DELETE FROM platform_sessions WHERE expires_at <= ?", (now,))
+        db.execute("UPDATE platform_users SET last_login=? WHERE id=?", (now, user_id))
         db.execute("INSERT INTO platform_sessions VALUES (?, ?, ?)", (_digest(token), user_id, now + SESSION_TTL))
         return token
 
@@ -262,11 +285,13 @@ class UserStore:
         query = query.strip().casefold()
         with self.store._connection() as db:
             rows = db.execute("""
-                SELECT u.id, u.username, u.role, u.enabled, COUNT(c.id) AS binding_count
+                SELECT u.id, u.username, u.role, u.enabled, u.registered_at, u.last_login, COUNT(c.id) AS binding_count
                 FROM platform_users u LEFT JOIN credentials c ON c.owner_id = u.id
-                WHERE instr(u.username_key, ?) > 0 OR instr(u.id, ?) > 0
+                WHERE instr(u.username_key, ?) > 0 OR instr(u.id, ?) > 0 OR EXISTS (
+                    SELECT 1 FROM credentials b WHERE b.owner_id=u.id
+                    AND (instr(lower(b.name), ?) > 0 OR instr(lower(b.module_id), ?) > 0))
                 GROUP BY u.id ORDER BY u.username_key
-            """, (query, query)).fetchall()
+            """, (query, query, query, query)).fetchall()
         return [dict(row) for row in rows]
 
     def all_users(self) -> list[User]:

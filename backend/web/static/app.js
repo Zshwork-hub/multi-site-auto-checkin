@@ -880,7 +880,7 @@ function expireSession() {
   for (const id of ["login-dialog", "run-dialog", "admin-dialog"]) {
     if (byId(id).open) byId(id).close();
   }
-  for (const id of ["account-list", "today-tasks", "run-list", "admin-users", "admin-invites", "run-result"]) {
+  for (const id of ["account-list", "today-tasks", "run-list", "admin-users", "admin-overview", "admin-security", "admin-platform", "schedule-list", "run-result"]) {
     byId(id).replaceChildren();
   }
   for (const id of ["workspace", "workspace-nav", "admin", "run-result", "history-more"]) byId(id).hidden = true;
@@ -891,7 +891,24 @@ function expireSession() {
 }
 let registration = false;
 let resetCode = "";
-const inviteStatuses = { pending: "待使用", used: "已使用", expired: "已过期", revoked: "已撤销" };
+let captchaId = "";
+let captchaGeneration = 0;
+async function refreshCaptcha() {
+  const generation = ++captchaGeneration;
+  captchaId = "";
+  byId("captcha-image").hidden = true;
+  byId("captcha-answer").value = "";
+  try {
+    const data = await api("/api/auth/captcha");
+    if (generation !== captchaGeneration || !registration) return;
+    captchaId = data.id;
+    byId("captcha-image").src = "data:image/png;base64," + data.image;
+    byId("captcha-image").hidden = false;
+  } catch (error) {
+    if (generation === captchaGeneration && registration) notice(byId("auth-status"), error.message, true);
+  }
+}
+byId("captcha-refresh").onclick = refreshCaptcha;
 
 function setAuthMode(register) {
   resetCode = "";
@@ -899,12 +916,16 @@ function setAuthMode(register) {
   byId("platform-name").hidden = false;
   byId("platform-name-label").hidden = false;
   registration = register;
-  byId("auth-title").textContent = register ? "接受邀请" : "登录签到台";
+  byId("auth-title").textContent = register ? "注册签到台" : "登录签到台";
   byId("auth-submit").textContent = register ? "注册并登录" : "登录";
-  byId("auth-switch").textContent = register ? "已有账号，去登录" : "使用邀请码注册";
-  byId("invite-label").hidden = !register;
-  byId("invite-code").hidden = !register;
-  byId("invite-code").required = register;
+  byId("auth-switch").textContent = register ? "已有账号，去登录" : "立即注册";
+  byId("signup-check").hidden = !register;
+  byId("captcha-answer").required = register;
+  byId("platform-name").maxLength = register ? 16 : 40;
+  byId("platform-name").minLength = register ? 3 : 0;
+  byId("platform-password").maxLength = register ? 64 : 128;
+  byId("password-hint").textContent = "用户名 3～16 个字符，密码 12～64 个字符";
+  if (register) void refreshCaptcha();
   byId("password-hint").hidden = !register;
   byId("platform-password").autocomplete = register ? "new-password" : "current-password";
   byId("platform-password").minLength = register ? 12 : 0;
@@ -918,7 +939,6 @@ function acceptAuthLink() {
   if (!code && !reset) return false;
   window.history.replaceState(null, "", location.pathname);
   setAuthMode(Boolean(code));
-  byId("invite-code").value = code || "";
   byId("platform-auth").hidden = false;
   byId("workspace").hidden = true;
   byId("workspace-nav").hidden = true;
@@ -934,6 +954,8 @@ function acceptAuthLink() {
     byId("platform-name-label").hidden = true;
     byId("password-hint").hidden = false;
     byId("platform-password").minLength = 12;
+    byId("platform-password").maxLength = 64;
+    byId("password-hint").textContent = "密码 12～64 个字符";
     byId("platform-password").autocomplete = "new-password";
   }
   return true;
@@ -952,7 +974,7 @@ async function showWorkspace() {
   byId("notification-settings").hidden = !platformUser;
   byId("admin-link").hidden = !admin;
   byId("admin").hidden = !viewingAdmin;
-  if (viewingAdmin) selectAdminView(viewingSchedule ? "admin-schedules" : "admin-users-panel");
+  if (viewingAdmin) selectAdminView(viewingSchedule ? "admin-schedules" : "admin-overview");
   const currentPage = viewingAdmin ? "#admin" : ["#accounts", "#history"].includes(location.hash)
     ? location.hash : platformUser ? "#today" : "#accounts";
   for (const id of ["today", "accounts", "history"]) byId(id).hidden = currentPage !== `#${id}`;
@@ -1095,6 +1117,8 @@ async function inspectPlatformUser(id) {
     const adminActions = node("details", "", "binding-details");
     adminActions.append(node("summary", "访问与密码"), actions);
     adminDialog(data.user.username, node("p", data.user.id + " · " + (data.user.enabled ? "可访问" : "已暂停"), "muted"),
+      node("p", ["注册", data.user.registered_at ? dateFormat.format(new Date(data.user.registered_at * 1000)) : "无历史时间",
+        " · 最近登录", data.user.last_login ? dateFormat.format(new Date(data.user.last_login * 1000)) : "暂无记录"].join(" "), "muted"),
       ...(bindings.length ? bindings : [node("p", "暂无绑定账号", "muted")]), diagnostics,
       ...(unboundRuns.length ? [olderDetails] : []), ...(data.user.role === "user" ? [adminActions] : []));
   } catch (error) {
@@ -1105,21 +1129,12 @@ async function inspectPlatformUser(id) {
 async function refreshAdmin() {
   try {
     const query = encodeURIComponent(byId("user-query").value);
-    const [users, invites] = await Promise.all([api(`/api/admin/users?q=${query}`), api("/api/admin/invites")]);
+    const [users, limits] = await Promise.all([api(`/api/admin/users?q=${query}`), api("/api/admin/protection")]);
+    protection = limits;
+    renderProtection(limits);
     byId("admin-users").replaceChildren(...users.map(user => adminRow(user.username,
       `${user.binding_count} 个绑定 · ${user.enabled ? "可访问" : "已暂停"}`, button("查看资料", () => inspectPlatformUser(user.id)))));
     if (!users.length) byId("admin-users").append(node("p", "没有找到匹配的用户", "muted"));
-    byId("admin-invites").replaceChildren(...invites.map(invite => adminRow(
-      inviteStatuses[invite.status], invite.used_by || dateFormat.format(new Date(invite.expires_at * 1000)),
-      invite.status === "pending" ? button("撤销", async () => {
-        try {
-          await api(`/api/admin/invites/${encodeURIComponent(invite.id)}`, "DELETE");
-          await refreshAdmin();
-        } catch (error) {
-          notice(byId("admin-status"), error.message, true);
-        }
-      }) : null)));
-    if (!invites.length) byId("admin-invites").append(node("p", "暂无邀请", "muted"));
     renderSchedules();
   } catch (error) {
     notice(byId("admin-status"), error.message, true);
@@ -1162,25 +1177,19 @@ function selectAdminView(panelId) {
 }
 
 function renderSchedules() {
+  if (!protection) return;
   const list = byId("schedule-list");
   list.replaceChildren();
   byId("scheduler-status").textContent = schedulerEnabled
     ? "定时服务已开启 · 北京时间"
     : "定时服务尚未开启。仍可保存计划时间 · 北京时间";
-  const labels = { all: "向受邀用户开放", admin: "仅管理员", paused: "暂停模块" };
   for (const module of catalog) {
     const group = node("div", "", "schedule-group");
-    const heading = adminRow(module.display_name, labels[module.audience], button("开放范围", () => {
-      const picker = node("select");
-      picker.replaceChildren(...Object.entries(labels).map(([key, name]) => new Option(name, key)));
-      picker.value = module.audience;
-      adminDialog(module.display_name, settingForm([settingField("开放范围", picker)], "保存", async () => {
-        await api(`/api/admin/modules/${encodeURIComponent(module.module_id)}`, "PUT", { audience: picker.value });
-        await loadCatalog();
-        renderSchedules();
-        byId("admin-dialog").close();
-      }));
-    }));
+    const info = protection.modules.find(m => m.id === module.module_id);
+    if (!info) continue;
+    const heading = adminRow(module.display_name, modes[info.audience] + " · " +
+      info.usage.people + "/" + info.quota.people + " 人 · " + info.usage.total + "/" + info.quota.total + " 个账号",
+      button("模块设置", () => moduleSettings(info)));
     heading.classList.add("schedule-module");
     group.append(heading);
     for (const task of module.tasks) {
@@ -1305,7 +1314,11 @@ byId("platform-login").addEventListener("submit", async event => {
   event.preventDefault();
   const password = byId("platform-password");
   const data = { username: byId("platform-name").value, password: password.value };
-  if (registration) data.code = byId("invite-code").value;
+  if (registration) {
+    if (!captchaId) return notice(byId("auth-status"), "请先获取图形验证码", true);
+    data.challenge = captchaId;
+    data.answer = byId("captcha-answer").value;
+  }
   byId("auth-submit").disabled = true;
   try {
     if (resetCode) {
@@ -1316,10 +1329,12 @@ byId("platform-login").addEventListener("submit", async event => {
     }
     platformUser = await api(registration ? "/api/auth/register" : "/api/auth/login", "POST", data);
     byId("platform-login").reset();
+    setAuthMode(false);
     showWorkspace();
   } catch (error) {
     notice(byId("auth-status"), error.message, true);
   } finally {
+    if (registration && !platformUser) void refreshCaptcha();
     password.value = "";
     byId("auth-submit").disabled = false;
   }
@@ -1351,22 +1366,107 @@ for (const control of adminViews) {
     selectAdminView(view);
   });
 }
-byId("create-invite").addEventListener("click", async () => {
-  byId("create-invite").disabled = true;
-  try {
-    const invite = await api("/api/admin/invites", "POST");
-    const link = new URL(location.pathname, location.origin);
-    link.hash = "invite=" + encodeURIComponent(invite.code);
-    adminDialog("邀请用户", node("p", "24 小时有效，可注册一位用户。", "muted"),
-      copyField("new-invite-link", "邀请链接", link.href),
-      copyField("new-invite-code", "邀请码", invite.code));
-    await refreshAdmin();
-  } catch (error) {
-    notice(byId("admin-status"), error.message, true);
-  } finally {
-    byId("create-invite").disabled = false;
+const modes = { all: "正常开放", existing: "暂停新增用户", selected: "指定用户", admin: "仅管理员", paused: "暂停服务" };
+let protection;
+
+function numberFields(entries, values) {
+  const group = node("div", "", "policy-grid");
+  const controls = {};
+  for (const [key, [label, min, max]] of Object.entries(entries)) {
+    const input = node("input");
+    Object.assign(input, { type: "number", min, max, required: true, value: values[key] });
+    controls[key] = input;
+    group.append(settingField(label, input));
   }
-});
+  return { group, read: () => Object.fromEntries(Object.entries(controls).map(([k, input]) => [k, input.valueAsNumber])) };
+}
+
+async function moduleMembers(module) {
+  const path = "/api/admin/limits/" + encodeURIComponent(module.id) + "/members";
+  try {
+    const members = await api(path);
+    const list = node("div");
+    for (const user of members) {
+      const select = node("select");
+      select.setAttribute("aria-label", user.username + " 的权限");
+      select.append(new Option("跟随模块", "default"), new Option("指定开放", "allow"), new Option("禁止使用", "deny"));
+      let saved = user.allowed === null ? "default" : user.allowed ? "allow" : "deny";
+      select.value = saved;
+      const feedback = node("p", "", "notice");
+      select.onchange = async () => {
+        select.disabled = true;
+        try {
+          await api(path + "/" + user.id, "PUT", { access: select.value });
+          saved = select.value;
+          notice(feedback, "已保存");
+        } catch (error) {
+          select.value = saved;
+          notice(feedback, error.message, true);
+        } finally { select.disabled = false; }
+      };
+      list.append(adminRow(user.username, user.bindings + " 个绑定", select), feedback);
+    }
+    adminDialog(module.name + " · 用户权限",
+      node("p", "指定开放用于「指定用户」模式。禁止使用会暂停该用户的任务，保留原绑定与名额。", "muted"),
+      members.length ? list : node("p", "暂无普通用户"));
+  } catch (error) { notice(byId("admin-status"), error.message, true); }
+}
+
+function moduleSettings(module) {
+  const picker = node("select");
+  for (const [key, name] of Object.entries(modes)) picker.append(new Option(name, key));
+  picker.value = module.audience;
+  const fields = numberFields({ people: ["使用人数上限",1,500], total: ["账号总量上限",1,2000],
+    each: ["每人绑定上限",1,100] }, module.quota);
+  adminDialog(module.name, settingForm([settingField("开放范围", picker), fields.group,
+    node("p", "人数按绑定用户去重，含管理员。降低上限不会删除现有账号。", "muted")], "保存设置", async () => {
+    await api("/api/admin/limits/" + encodeURIComponent(module.id), "PUT", { audience: picker.value, quota: fields.read() });
+    await loadCatalog();
+    await refreshAdmin();
+    byId("admin-dialog").close();
+  }), button("管理用户权限", () => moduleMembers(module)));
+}
+
+function renderProtection(data) {
+  const policy = data.policy;
+  const summary = byId("admin-overview");
+  const status = data.protected ? "保护模式 · 暂停注册、绑定与手动任务" : policy.maintenance ? "维护中" :
+    policy.registration ? "开放注册" : "注册已关闭";
+  summary.replaceChildren(node("h2", status),
+    adminRow("平台用户", data.users + " / " + policy.users + " 人 · 今日新增 " + data.today),
+    adminRow("任务", data.active + " 个执行中 · " + data.queued + " 个定时任务待执行"),
+    adminRow("今日定时", (data.results.success || 0) + " 次成功 · " +
+      ["failed", "partial", "interrupted", "missed"].reduce((n, key) => n + (data.results[key] || 0), 0) + " 次异常"),
+    adminRow("今日注册失败", data.failures + " 次", button("查看防护", () => selectAdminView("admin-security"))));
+  const security = numberFields({
+    per_ip: ["每个 IP 每日注册",1,100], failures: ["10 分钟失败上限",2,30],
+    ban_minutes: ["限制注册时长（分钟）",1,240], sms: ["每个手机号每日短信",1,20],
+    manual: ["单账号间隔（秒）",10,3600], batch: ["批量间隔（秒）",30,3600], sync: ["刷新角色间隔（秒）",30,3600],
+    workers: ["并发任务上限",1,3], queue: ["定时队列上限",1,100]
+  }, policy);
+  const platform = numberFields({ users: ["用户总上限",1,500], daily: ["每日新增上限",1,500] }, policy);
+  const registrationToggle = node("input");
+  const maintenance = node("input");
+  for (const item of [registrationToggle, maintenance]) item.type = "checkbox";
+  registrationToggle.checked = policy.registration;
+  maintenance.checked = policy.maintenance;
+  const save = async (feedback, changes) => {
+    const next = { ...policy, ...changes };
+    await api("/api/admin/protection", "PUT", next);
+    Object.assign(policy, changes);
+    renderProtection(data);
+    notice(byId("admin-status"), "设置已保存");
+  };
+  byId("admin-platform").replaceChildren(node("h2", "平台设置"),
+    settingForm([settingField("开放注册 ", registrationToggle), platform.group,
+      settingField("维护模式（暂停普通用户访问与定时任务） ", maintenance)], "保存平台设置",
+      feedback => save(feedback, { ...platform.read(), registration: registrationToggle.checked, maintenance: maintenance.checked })));
+  byId("admin-security").replaceChildren(node("h2", "安全防护"),
+    node("p", "注册需图形验证码。异常保护持续 30 分钟，告警发送到管理员已启用的个人通知。", "muted"),
+    settingForm([security.group], "保存防护设置", feedback => save(feedback, security.read())),
+    node("h3", "近期保护记录"), ...data.events.map(e => adminRow(e.message, dateFormat.format(new Date(e.at * 1000)))),
+    ...(data.events.length ? [] : [node("p", "暂无异常", "muted")]));
+}
 byId("admin-dialog").addEventListener("close", () => byId("admin-dialog-body").replaceChildren());
 const workspaceHeader = byId("workspace-header");
 const topButton = byId("back-to-top");
