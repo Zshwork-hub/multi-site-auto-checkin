@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -28,7 +27,6 @@ from signers.aivalux import (
     _request,
     _safe_request_error,
     check_in,
-    sign_aivalux,
 )
 
 
@@ -92,41 +90,6 @@ class AivaluxTests(unittest.TestCase):
         self.assertIn("红包领取成功", push.call_args.args[0])
         self.assertNotIn("fixture-password", str(push.call_args_list))
 
-    @patch.dict(os.environ, {}, clear=True)
-    def test_missing_tokens_is_safe_skip(self) -> None:
-        self.assertEqual(sign_aivalux(), (True, "未配置 Aivalux 凭据，已跳过"))
-
-    @patch.dict(os.environ, {"AIVALUX_ACCESS_TOKEN": "access-token-value"}, clear=True)
-    @patch("signers.aivalux.requests.Session")
-    def test_already_signed_skips_checkin_and_claims_available_red_packet(
-        self, session_factory: Mock
-    ) -> None:
-        session = session_factory.return_value.__enter__.return_value
-        session.request.side_effect = [
-            response(200, {"ok": True, "data": {
-                "today": {"checked_in": True, "reward_choice": {"kind": "points", "quantity": 17}},
-                "red_packet": {"claimed": False, "can_claim": True, "phase": "open"},
-            }}),
-            response(200, {"ok": True, "data": {
-                "already_claimed": False,
-                "reward_choice": {"kind": "points", "quantity": 2},
-            }}),
-        ]
-        success, message = sign_aivalux()
-        self.assertTrue(success)
-        self.assertIn("今日已签到，17 积分", message)
-        self.assertIn("红包领取成功，2 积分", message)
-        self.assertEqual(session.request.call_args_list[0].args[:2], ("GET", STATUS_URL))
-        self.assertEqual(session.request.call_args_list[1].args[:2], ("POST", RED_PACKET_URL))
-        self.assertEqual(session.request.call_args_list[1].kwargs["json"], {})
-        self.assertNotIn(CHECKIN_URL, [call.args[1] for call in session.request.call_args_list])
-
-    @patch.dict(os.environ, {"AIVALUX_EMAIL": "only-email"}, clear=True)
-    def test_partial_login_credentials_fail_safely(self) -> None:
-        success, message = sign_aivalux()
-        self.assertFalse(success)
-        self.assertIn("必须同时配置", message)
-
     def test_login_uses_exact_payload_and_stores_tokens(self) -> None:
         session = Mock()
         session.post.return_value = response(200, {
@@ -170,31 +133,6 @@ class AivaluxTests(unittest.TestCase):
             session.request.call_args.kwargs["headers"]["Authorization"],
             "Bearer login-access-token",
         )
-
-    @patch.dict(os.environ, {"AIVALUX_ACCESS_TOKEN": "access-token-value"}, clear=True)
-    @patch("signers.aivalux.requests.Session")
-    def test_unsigned_user_checks_in_then_reloads_status(self, session_factory: Mock) -> None:
-        session = session_factory.return_value.__enter__.return_value
-        session.request.side_effect = [
-            response(200, {"ok": True, "data": {"today": {"checked_in": False}}}),
-            response(200, {"ok": True, "data": {
-                "already_checked_in": False,
-                "reward_choice": {"kind": "points", "quantity": 10},
-            }}),
-            response(200, {"ok": True, "data": {
-                "today": {"checked_in": True},
-                "red_packet": {"claimed": False, "can_claim": False, "phase": "closed"},
-            }}),
-        ]
-        success, message = sign_aivalux()
-        self.assertTrue(success)
-        self.assertIn("签到成功，10 积分", message)
-        self.assertIn("红包不可领取（closed）", message)
-        self.assertEqual(
-            [call.args[:2] for call in session.request.call_args_list],
-            [("GET", STATUS_URL), ("POST", CHECKIN_URL), ("GET", STATUS_URL)],
-        )
-        self.assertEqual(session.request.call_args_list[1].kwargs["json"], {})
 
     @patch("signers.aivalux._refresh_access_token")
     def test_401_refreshes_once_without_leaking_tokens(self, refresh: Mock) -> None:
@@ -276,71 +214,6 @@ class AivaluxTests(unittest.TestCase):
         detail = str(caught.exception)
         self.assertNotIn("access-secret", detail)
         self.assertNotIn("cookie-secret", detail)
-
-
-    def _rotated_status(self, _session: Mock, tokens: AuthTokens, *args, **kwargs) -> dict:
-        tokens.refreshed = True
-        tokens.refresh_token_rotated = True
-        return {
-            "ok": True,
-            "data": {
-                "today": {"checked_in": True},
-                "red_packet": {"claimed": False, "can_claim": False, "phase": "closed"},
-            },
-        }
-
-    @patch.dict(os.environ, {
-        "AIVALUX_ACCESS_TOKEN": "access-token",
-        "AIVALUX_REFRESH_TOKEN": "old-refresh",
-        "AIVALUX_EMAIL": "user@example.com",
-        "AIVALUX_PASSWORD": "password-secret",
-    }, clear=True)
-    @patch("signers.aivalux._request")
-    @patch("signers.aivalux.requests.Session")
-    def test_rotation_with_login_fallback_remains_successful(
-        self, _session_factory: Mock, request: Mock
-    ) -> None:
-        request.side_effect = self._rotated_status
-        success, message = sign_aivalux()
-        self.assertTrue(success)
-        self.assertNotIn("请重新登录", message)
-
-    @patch.dict(os.environ, {
-        "AIVALUX_ACCESS_TOKEN": "access-token",
-        "AIVALUX_REFRESH_TOKEN": "old-refresh",
-    }, clear=True)
-    @patch("signers.aivalux._request")
-    @patch("signers.aivalux.requests.Session")
-    def test_rotation_without_login_fallback_requires_secret_update(
-        self, _session_factory: Mock, request: Mock
-    ) -> None:
-        request.side_effect = self._rotated_status
-        success, message = sign_aivalux()
-        self.assertFalse(success)
-        self.assertIn("请重新登录并更新 GitHub Secrets", message)
-
-
-    @patch.dict(os.environ, {
-        "AIVALUX_USERNAME": "alias@example.com",
-        "AIVALUX_PASSWORD": "password-secret",
-    }, clear=True)
-    @patch("signers.aivalux._request")
-    @patch("signers.aivalux.requests.Session")
-    def test_username_secret_is_accepted_as_email_alias(
-        self, _session_factory: Mock, request: Mock
-    ) -> None:
-        def status(_session: Mock, tokens: AuthTokens, *args, **kwargs) -> dict:
-            self.assertEqual(tokens.email, "alias@example.com")
-            return {
-                "ok": True,
-                "data": {
-                    "today": {"checked_in": True},
-                    "red_packet": {"claimed": False, "can_claim": False, "phase": "closed"},
-                },
-            }
-        request.side_effect = status
-        success, _message = sign_aivalux()
-        self.assertTrue(success)
 
 
 if __name__ == "__main__":

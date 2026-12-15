@@ -1,4 +1,4 @@
-"""平台登录及管理员的邀请和只读用户查询。"""
+"""平台自助注册、登录与管理员用户管理。"""
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field, SecretStr

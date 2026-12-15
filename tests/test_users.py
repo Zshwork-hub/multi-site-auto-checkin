@@ -17,21 +17,19 @@ class PlatformUserTests(unittest.TestCase):
         self.store = SQLitePlatformStore(Path(directory.name) / "platform.db", Fernet.generate_key())
         self.users = UserStore(self.store)
 
-    def test_invite_redeems_once_and_session_can_be_revoked(self):
-        code = self.users.create_invite()["code"]
+    def test_same_name_can_register_once_and_session_can_be_revoked(self):
 
         def register(name):
             try:
-                return self.users.register(code, name, "fixture-password")
+                return self.users.signup(name, "fixture-password", "local")
             except ValueError:
                 return None
 
         with ThreadPoolExecutor(max_workers=2) as pool:
-            results = list(pool.map(register, ("fixture-first", "fixture-second")))
+            results = list(pool.map(register, ("fixture-user", "fixture-user")))
         self.assertEqual(sum(result is not None for result in results), 1)
         user, token = next(result for result in results if result)
         self.assertEqual(self.users.get_session(token), user)
-        self.assertEqual(self.users.list_invites()[0]["status"], "used")
         self.users.logout(token)
         self.assertIsNone(self.users.get_session(token))
 
@@ -68,7 +66,7 @@ class PlatformUserTests(unittest.TestCase):
 
 
     def test_reset_revokes_sessions_and_consumes_code_once(self):
-        user, session = self.users.register(self.users.create_invite()["code"], "fixture-user", "fixture-password")
+        user, session = self.users.signup("fixture-user", "fixture-password", "local")
         code = self.users.create_reset(user.id)
         self.users.reset_password(code, "fixture-password-new")
         self.assertIsNone(self.users.get_session(session))
@@ -78,7 +76,7 @@ class PlatformUserTests(unittest.TestCase):
             self.users.reset_password(code, "fixture-password-other")
 
     def test_suspension_revokes_sessions_and_restore_requires_login(self):
-        user, session = self.users.register(self.users.create_invite()["code"], "fixture-user", "fixture-password")
+        user, session = self.users.signup("fixture-user", "fixture-password", "local")
         self.users.set_enabled(user.id, False)
         self.assertIsNone(self.users.get_session(session))
         self.assertIsNone(self.users.login(user.username, "fixture-password"))

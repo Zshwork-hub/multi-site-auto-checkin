@@ -27,7 +27,7 @@ class DailyTaskTests(unittest.TestCase):
         store = SQLitePlatformStore(Path(directory.name) / "platform.db", Fernet.generate_key())
         self.users = UserStore(store)
         self.users.create_admin("fixture-admin", "fixture-password")
-        self.user, _ = self.users.register(self.users.create_invite()["code"], "fixture-user", "fixture-password")
+        self.user, _ = self.users.signup("fixture-user", "fixture-password", "local")
         self.store = store.for_user(self.user.id)
         self.binding = self.store.save_manual_cookie("fake", "测试账号", "fixture=valid")
         registry = ModuleRegistry()

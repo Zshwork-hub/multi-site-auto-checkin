@@ -1,7 +1,7 @@
 """米游社国服游戏签到。
 
 自动识别同一米游社 Cookie 下绑定的米哈游国服游戏角色，并逐个签到。
-Cookie 通常会过期，请定期更新 GitHub Secret ``COOKIE_MIHOYO``。
+登录过期时，请在签到台对应账号上更新登录。
 本模块不会在日志或推送中输出 Cookie 原文或完整 UID。
 """
 
@@ -20,7 +20,7 @@ from typing import Any, Optional
 
 import requests
 
-from .base import DEFAULT_TIMEOUT, LOGGER, AccountSecret, get_account_secrets, read_with_retry, safe_message
+from .base import DEFAULT_TIMEOUT, LOGGER, AccountSecret, read_with_retry, safe_message
 
 
 ROLE_URL = "https://api-takumi.mihoyo.com/binding/api/getUserGameRolesByCookie"
@@ -358,106 +358,3 @@ def _sign_role(
     except (requests.RequestException, ValueError, TypeError, AttributeError):
         LOGGER.warning("[%s] 签到成功，但奖励信息查询失败", label)
     return True, f"{label}: 签到成功{reward}"
-
-
-def _sign_game_account(
-    account: AccountSecret,
-    game: GameConfig,
-) -> tuple[bool, list[tuple[bool, str]]]:
-    """查询一个账号在某游戏下的全部角色；未绑定该游戏时返回 found=False。"""
-
-    with requests.Session() as session:
-        roles_data = _json(
-            session.get(
-                ROLE_URL,
-                params={"game_biz": game.game_biz},
-                headers=_headers(account.value),
-                timeout=DEFAULT_TIMEOUT,
-            )
-        )
-        if roles_data.get("retcode") != 0:
-            raise ValueError(f"{game.name}获取角色失败（{_api_error(roles_data)}）")
-
-        payload = roles_data.get("data") or {}
-        if not isinstance(payload, dict):
-            raise ValueError(f"{game.name}角色接口 data 字段不是对象")
-        roles = payload.get("list") or []
-        if not isinstance(roles, list):
-            raise ValueError(f"{game.name}角色接口 list 字段不是数组")
-        if not roles:
-            return False, []
-
-        results: list[tuple[bool, str]] = []
-        for index, role in enumerate(roles, start=1):
-            if index > 1:
-                _pause()
-            if not isinstance(role, dict):
-                results.append((False, f"{game.name}/{safe_message(account.name)}: 第 {index} 个角色数据格式错误"))
-                continue
-            try:
-                results.append(_sign_role(session, account, role, game))
-            except requests.RequestException as exc:
-                results.append(
-                    (
-                        False,
-                        f"{game.name}/{safe_message(account.name)}: "
-                        f"第 {index} 个角色网络失败（{_request_error(exc)}）",
-                    )
-                )
-            except (ValueError, TypeError, KeyError, AttributeError) as exc:
-                results.append(
-                    (
-                        False,
-                        f"{game.name}/{safe_message(account.name)}: "
-                        f"第 {index} 个角色解析失败（{safe_message(exc)}）",
-                    )
-                )
-        return True, results
-
-
-def sign_mihoyo() -> tuple[bool, str]:
-    """
-    网站名称：米游社
-    签到说明：自动识别并签到米游社 Cookie 下已绑定的国服游戏角色。
-    """
-
-    accounts = get_account_secrets("mihoyo", "COOKIE_MIHOYO")
-    if not accounts:
-        return False, "未配置 COOKIE_MIHOYO，且 JSON 多账号配置中没有米游社 Cookie"
-
-    results: list[tuple[bool, str]] = []
-    for account in accounts:
-        found_for_account = False
-        had_query_error = False
-        for game_index, game in enumerate(SUPPORTED_GAMES):
-            if game_index > 0:
-                _pause()
-            try:
-                found, game_results = _sign_game_account(account, game)
-                if not found:
-                    LOGGER.info("⏭️ [%s] %s 未绑定，跳过", game.name, safe_message(account.name))
-                    continue
-                found_for_account = True
-                results.extend(game_results)
-            except requests.RequestException as exc:
-                had_query_error = True
-                results.append(
-                    (False, f"{game.name}/{safe_message(account.name)}: 网络请求失败（{_request_error(exc)}）")
-                )
-            except (ValueError, TypeError, KeyError, AttributeError) as exc:
-                had_query_error = True
-                results.append(
-                    (False, f"{game.name}/{safe_message(account.name)}: 响应解析失败（{safe_message(exc)}）")
-                )
-
-        if not found_for_account and not had_query_error:
-            results.append(
-                (
-                    False,
-                    f"{safe_message(account.name)}: 未找到可签到的米哈游游戏角色",
-                )
-            )
-
-    for ok, message in results:
-        LOGGER.info("%s [米游社] %s", "✅" if ok else "❌", message)
-    return all(ok for ok, _ in results), "；".join(message for _, message in results)

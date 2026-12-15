@@ -62,7 +62,7 @@ function empty(title, detail = "") {
 }
 
 async function api(path, method = "GET", data) {
-  const options = { method, cache: "no-store", credentials: "same-origin" };
+  const options = { method, cache: "no-store", credentials: "same-origin", signal: requests.signal };
   if (data !== undefined) {
     options.headers = { "Content-Type": "application/json" };
     options.body = JSON.stringify(data);
@@ -859,14 +859,19 @@ loginDialog.addEventListener("cancel", (event) => { event.preventDefault(); clos
 let platformUser = null;
 let platformRequiresLogin = false;
 
-function expireSession() {
-  if (login) {
-    clearQr();
-    clearWebLogin();
-  }
+const requests = new AbortController();
+const sessionChannel = typeof BroadcastChannel === "function" ? new BroadcastChannel("checkin-session") : null;
+
+// 销毁旧页面，避免隐藏控件或较晚返回的请求把上一位用户的内容带入新会话。
+function expireSession(reason = "expired") {
+  if (requests.signal.aborted) return;
+  requests.abort();
+  if (login?.qr) clearTimeout(login.qr.timer);
   login = null;
-  cookieInput.value = "";
-  byId("password-panel").reset();
+  resetCode = captchaId = "";
+  captchaGeneration++;
+  pending.clear();
+  protection = null;
   platformUser = null;
   credentials = [];
   profiles = [];
@@ -877,18 +882,36 @@ function expireSession() {
   roleMessages.clear();
   runMessages.clear();
   taskMessages.clear();
-  for (const id of ["login-dialog", "run-dialog", "admin-dialog"]) {
-    if (byId(id).open) byId(id).close();
-  }
-  for (const id of ["account-list", "today-tasks", "run-list", "admin-users", "admin-overview", "admin-security", "admin-platform", "schedule-list", "run-result"]) {
-    byId(id).replaceChildren();
-  }
-  for (const id of ["workspace", "workspace-nav", "admin", "run-result", "history-more"]) byId(id).hidden = true;
-  byId("platform-auth").hidden = false;
-  setAuthMode(false);
-  notice(byId("auth-status"), "签到台登录已过期，请重新登录。", true);
-  window.scrollTo(0, 0);
+  for (const input of document.querySelectorAll("input, textarea")) input.value = "";
+  for (const select of document.querySelectorAll("select")) select.replaceChildren();
+  document.body.replaceChildren(node("p", "正在重新加载签到台…", "frame"));
+  location.replace(location.pathname + (reason === "expired" ? "?expired=1" : ""));
 }
+
+let checkingSession = false;
+async function verifySession() {
+  if (!platformUser || checkingSession || requests.signal.aborted) return;
+  checkingSession = true;
+  try {
+    const user = await api("/api/auth/me");
+    if (user.id !== platformUser?.id || user.role !== platformUser?.role) expireSession("changed");
+  } catch {
+    // 过期响应由 api 处理，临时断网不触发退出。
+  } finally {
+    checkingSession = false;
+  }
+}
+
+sessionChannel?.addEventListener("message", event => {
+  if (platformUser && event.data === "changed") expireSession("changed");
+});
+window.addEventListener("pageshow", event => {
+  if (event.persisted && platformRequiresLogin) expireSession("changed");
+});
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden) void verifySession();
+});
+window.setInterval(verifySession, 60000);
 let registration = false;
 let resetCode = "";
 let captchaId = "";
@@ -934,11 +957,10 @@ function setAuthMode(register) {
 
 function acceptAuthLink() {
   const parameters = new URLSearchParams(location.hash.slice(1));
-  const code = parameters.get("invite");
   const reset = parameters.get("reset");
-  if (!code && !reset) return false;
+  if (!reset) return false;
   window.history.replaceState(null, "", location.pathname);
-  setAuthMode(Boolean(code));
+  setAuthMode(false);
   byId("platform-auth").hidden = false;
   byId("workspace").hidden = true;
   byId("workspace-nav").hidden = true;
@@ -1012,6 +1034,10 @@ async function initializePlatform() {
         if (error.status !== 401) throw error;
         byId("platform-auth").hidden = false;
         setAuthMode(false);
+        if (location.search === "?expired=1") {
+          window.history.replaceState(null, "", location.pathname + location.hash);
+          notice(byId("auth-status"), "签到台登录已过期，请重新登录。", true);
+        }
       }
       if (acceptAuthLink() || !platformUser) return;
     }
@@ -1328,6 +1354,7 @@ byId("platform-login").addEventListener("submit", async event => {
       return;
     }
     platformUser = await api(registration ? "/api/auth/register" : "/api/auth/login", "POST", data);
+    sessionChannel?.postMessage("changed");
     byId("platform-login").reset();
     setAuthMode(false);
     showWorkspace();
@@ -1349,7 +1376,8 @@ byId("notification-settings").addEventListener("click", () => {
 byId("sign-out").addEventListener("click", async () => {
   try {
     await api("/api/auth/logout", "POST");
-    location.replace(location.pathname);
+    sessionChannel?.postMessage("changed");
+    expireSession("logout");
   } catch (error) {
     notice(byId("platform-status"), error.message, true);
   }

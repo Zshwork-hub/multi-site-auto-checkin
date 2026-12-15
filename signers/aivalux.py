@@ -6,16 +6,12 @@
 
 from __future__ import annotations
 
-import os
-import time
 from dataclasses import dataclass
-from datetime import datetime
 from typing import Any, Optional
-from zoneinfo import ZoneInfo
 
 import requests
 
-from .base import DEFAULT_TIMEOUT, LOGGER, safe_message
+from .base import DEFAULT_TIMEOUT, safe_message
 
 
 API_BASE = "https://www.aivalux.com/qiandao/api"
@@ -27,7 +23,6 @@ LOGIN_URL = "https://www.aivalux.com/api/v1/auth/login"
 SITE_ORIGIN = "https://www.aivalux.com"
 CHECKIN_PAGE_URL = f"{SITE_ORIGIN}/qiandao/"
 LOGIN_REFERER = f"{SITE_ORIGIN}/login"
-SHANGHAI_TZ = ZoneInfo("Asia/Shanghai")
 
 
 class AivaluxError(RuntimeError):
@@ -96,7 +91,7 @@ def _decode_json(response: requests.Response) -> dict[str, Any]:
 
 def _refresh_access_token(session: requests.Session, tokens: AuthTokens) -> None:
     if not tokens.refresh_token:
-        raise AivaluxError("登录状态已失效，请更新 AIVALUX_ACCESS_TOKEN", status=401)
+        raise AivaluxError("登录状态已失效，请更新登录", status=401)
     try:
         response = session.post(
             REFRESH_URL,
@@ -126,10 +121,10 @@ def _refresh_access_token(session: requests.Session, tokens: AuthTokens) -> None
 
 
 def _login(session: requests.Session, tokens: AuthTokens) -> None:
-    """使用 GitHub Secrets 中的账号密码获取新的 Token。"""
+    """使用当前绑定的账号凭据获取访问令牌。"""
 
     if not tokens.email or not tokens.password:
-        raise AivaluxError("缺少可用登录凭据，请更新 Aivalux Secrets", status=401)
+        raise AivaluxError("缺少可用登录凭据，请更新登录", status=401)
     try:
         response = session.post(
             LOGIN_URL,
@@ -236,8 +231,6 @@ def claim_red_packet(
     session: requests.Session,
     tokens: AuthTokens,
     status_data: dict[str, Any],
-    *,
-    wait_before_open: bool = False,
 ) -> tuple[bool, str]:
     red_packet = status_data.get("red_packet")
     if not isinstance(red_packet, dict):
@@ -245,17 +238,6 @@ def claim_red_packet(
     if red_packet.get("claimed"):
         return True, "今日红包已领取"
     if red_packet.get("can_claim") is not True:
-        # GitHub Actions 可能在 09:30 前启动；签到完成后等待红包窗口开放。
-        now = datetime.now(SHANGHAI_TZ)
-        opening = now.replace(hour=9, minute=30, second=0, microsecond=0)
-        if wait_before_open and red_packet.get("phase") == "closed" and now < opening:
-            seconds = max(1, int((opening - now).total_seconds()))
-            LOGGER.info("[Aivalux] 红包尚未开放，将等待至北京时间 09:30（约 %d 秒）", seconds)
-            time.sleep(seconds)
-            refreshed = _request(session, tokens, "GET", STATUS_URL)
-            refreshed_data = refreshed.get("data")
-            if isinstance(refreshed_data, dict):
-                return claim_red_packet(session, tokens, refreshed_data)
         phase = safe_message(red_packet.get("phase") or "当前不可领取", limit=50)
         return True, f"红包不可领取（{phase}），已跳过"
     try:
@@ -306,45 +288,3 @@ def check_in(session: requests.Session, tokens: AuthTokens, status: dict[str, An
         raise AivaluxError("签到接口 data 字段格式错误")
     prefix = "今日已签到" if result.get("already_checked_in") else "签到成功"
     return f"{prefix}，{_reward_text(result)}", True
-
-
-def sign_aivalux() -> tuple[bool, str]:
-    """
-    网站名称：Aivalux
-    签到说明：每日签到，并在状态明确允许时领取免费红包。
-    """
-
-    access_token = os.getenv("AIVALUX_ACCESS_TOKEN", "").strip()
-    refresh_token = os.getenv("AIVALUX_REFRESH_TOKEN", "").strip()
-    email = (os.getenv("AIVALUX_EMAIL", "").strip()
-             or os.getenv("AIVALUX_USERNAME", "").strip())
-    password = os.getenv("AIVALUX_PASSWORD", "").strip()
-    cookie = os.getenv("AIVALUX_COOKIE", "").strip()
-    if bool(email) != bool(password):
-        return False, "AIVALUX_EMAIL 和 AIVALUX_PASSWORD 必须同时配置"
-    if not access_token and not refresh_token and not email:
-        return True, "未配置 Aivalux 凭据，已跳过"
-    tokens = AuthTokens(access_token, refresh_token, email, password)
-    with open_session(cookie) as session:
-        try:
-            status_data = get_status(session, tokens)
-            checkin_message, submitted = check_in(session, tokens, status_data)
-            if submitted:
-                status_data = get_status(session, tokens)
-            wait_enabled = os.getenv("AIVALUX_WAIT_FOR_RED_PACKET", "").strip().lower() in {"1", "true", "yes"}
-            red_packet_ok, red_packet_message = claim_red_packet(
-                session, tokens, status_data, wait_before_open=wait_enabled
-            )
-            auth_message = "；已使用账号密码重新登录" if tokens.logged_in else (
-                "；登录状态已自动刷新" if tokens.refreshed else ""
-            )
-            message = f"{checkin_message}；{red_packet_message}{auth_message}"
-            if tokens.refresh_token_rotated and not (tokens.email and tokens.password):
-                message += "；Refresh Token 已轮换，请重新登录并更新 GitHub Secrets"
-                LOGGER.warning("❌ [Aivalux] %s", message)
-                return False, message
-            LOGGER.info("%s [Aivalux] %s", "✅" if red_packet_ok else "❌", message)
-            return red_packet_ok, message
-        except AivaluxError as exc:
-            LOGGER.warning("❌ [Aivalux] %s", exc)
-            return False, str(exc)

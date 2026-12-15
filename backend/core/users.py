@@ -1,4 +1,4 @@
-"""邀请、平台用户和登录会话保存在同一个 SQLite 数据库。"""
+"""平台用户、密码重置和登录会话。"""
 
 from __future__ import annotations
 
@@ -16,7 +16,7 @@ from .storage import SQLitePlatformStore
 from . import protection as guard
 
 
-INVITE_TTL = 86400
+RESET_TTL = 86400
 SESSION_TTL = 7 * 86400
 HASH_SLOTS = BoundedSemaphore(2)
 
@@ -73,10 +73,6 @@ class UserStore:
                 CREATE TABLE IF NOT EXISTS platform_sessions (
                     token_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES platform_users(id),
                     expires_at INTEGER NOT NULL
-                );
-                CREATE TABLE IF NOT EXISTS platform_invites (
-                    id TEXT PRIMARY KEY, token_hash TEXT NOT NULL UNIQUE, expires_at INTEGER NOT NULL,
-                    used_by TEXT REFERENCES platform_users(id), revoked INTEGER NOT NULL DEFAULT 0
                 );
                 CREATE TABLE IF NOT EXISTS auth_attempts (
                     source TEXT PRIMARY KEY, hits INTEGER NOT NULL, expires_at INTEGER NOT NULL
@@ -136,54 +132,6 @@ class UserStore:
                    "VALUES (?, ?, ?, ?, ?, ?, ?)",
                    (user.id, user.username, user.username.casefold(), user.role, salt, password_hash, int(time.time())))
 
-    def create_invite(self) -> dict:
-        code = secrets.token_urlsafe(24)
-        invite_id = uuid4().hex
-        expires_at = int(time.time()) + INVITE_TTL
-        with self.store._connection() as db:
-            db.execute("INSERT INTO platform_invites (id, token_hash, expires_at) VALUES (?, ?, ?)",
-                       (invite_id, _digest(code), expires_at))
-        return {"id": invite_id, "code": code, "expires_at": expires_at}
-
-    def list_invites(self) -> list[dict]:
-        with self.store._connection() as db:
-            rows = db.execute("""
-                SELECT i.id, i.expires_at, u.username AS used_by,
-                    CASE WHEN i.revoked THEN 'revoked' WHEN i.used_by IS NOT NULL THEN 'used'
-                         WHEN i.expires_at <= ? THEN 'expired' ELSE 'pending' END AS status
-                FROM platform_invites i LEFT JOIN platform_users u ON i.used_by = u.id
-                ORDER BY i.expires_at DESC, i.id DESC
-            """, (int(time.time()),)).fetchall()
-        return [dict(row) for row in rows]
-
-    def revoke_invite(self, invite_id: str) -> bool:
-        with self.store._connection() as db:
-            return db.execute("""
-                UPDATE platform_invites SET revoked = 1 WHERE id = ? AND used_by IS NULL
-                AND revoked = 0 AND expires_at > ?
-            """, (invite_id, int(time.time()))).rowcount == 1
-
-    def register(self, code: str, username: str, password: str) -> tuple[User, str]:
-        code_hash = _digest(code.strip())
-        lookup = """SELECT id FROM platform_invites WHERE token_hash = ? AND used_by IS NULL
-                    AND revoked = 0 AND expires_at > ?"""
-        with self.store._connection() as db:
-            if db.execute(lookup, (code_hash, int(time.time()))).fetchone() is None:
-                raise ValueError("邀请码无效、已使用或已过期，请联系管理员")
-        user, salt, password_hash = self._new_user(username, password, "user")
-        with self.store._connection() as db:
-            db.execute("BEGIN IMMEDIATE")
-            invite = db.execute(lookup, (code_hash, int(time.time()))).fetchone()
-            if invite is None:
-                raise ValueError("邀请码无效、已使用或已过期，请联系管理员")
-            try:
-                self._insert_user(db, user, salt, password_hash)
-            except sqlite3.IntegrityError:
-                raise ValueError("这个用户名已被占用") from None
-            db.execute("UPDATE platform_invites SET used_by = ? WHERE id = ?", (user.id, invite["id"]))
-            token = self._new_session(db, user.id)
-        return user, token
-
     def signup(self, username, password, source):
         if not re.fullmatch(r"[\w.-]{3,16}", username.strip()):
             raise ValueError("用户名须为 3 至 16 个字符，可用文字、数字、下划线、点或短横线")
@@ -237,7 +185,7 @@ class UserStore:
                 raise KeyError(user_id)
             db.execute("INSERT INTO password_resets VALUES (?, ?, ?) ON CONFLICT(user_id) "
                        "DO UPDATE SET token_hash=excluded.token_hash, expires_at=excluded.expires_at",
-                       (user_id, _digest(code), int(time.time()) + INVITE_TTL))
+                       (user_id, _digest(code), int(time.time()) + RESET_TTL))
         return code
 
     def reset_password(self, code: str, password: str) -> None:
