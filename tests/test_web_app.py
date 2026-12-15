@@ -3,7 +3,7 @@ from __future__ import annotations
 import unittest
 import importlib.util
 from pathlib import Path
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 if importlib.util.find_spec("fastapi"):
     from backend.web.app import create_app
@@ -12,6 +12,18 @@ else:
 
 
 class WebAppTests(unittest.TestCase):
+    def test_filing_is_optional_and_escaped(self):
+        def dashboard(value):
+            with patch.dict("os.environ", {"PLATFORM_ICP_NUMBER": value}):
+                app = create_app(qr_services={})
+            return next(r for r in app.routes if r.path == "/").endpoint().body.decode()
+
+        self.assertNotIn("beian.miit.gov.cn", dashboard(""))
+        page = dashboard(" 示例备案号-1 <test> ")
+        self.assertIn('href="https://beian.miit.gov.cn/"', page)
+        self.assertIn("示例备案号-1 &lt;test&gt;", page)
+        self.assertNotIn("<test>", page)
+
     @unittest.skipUnless(create_app is not None, "fastapi 未安装，CI 安装 requirements 后执行")
     def test_app_exposes_qr_routes_with_injected_service(self) -> None:
         service = Mock()

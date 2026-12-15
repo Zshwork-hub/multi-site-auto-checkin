@@ -8,6 +8,7 @@ import os
 import sqlite3
 from contextlib import asynccontextmanager, suppress
 from datetime import datetime, timezone
+from html import escape
 from pathlib import Path
 from threading import Lock
 from typing import Any, Literal, Optional, Union
@@ -15,7 +16,7 @@ from typing import Any, Literal, Optional, Union
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, SecretStr
 
@@ -172,9 +173,17 @@ def create_app(
     async def authentication_busy(_request: Request, _error: AuthenticationBusy):
         return JSONResponse({"detail": "登录服务繁忙，请稍后重试"}, status_code=503)
 
+    icp = os.getenv("PLATFORM_ICP_NUMBER", "").strip()
+    footer = (
+        '<footer class="frame filing"><a href="https://beian.miit.gov.cn/" '
+        f'target="_blank" rel="noopener noreferrer">{escape(icp)}</a></footer>'
+    ) if icp else ""
+    dashboard_html = (STATIC_DIR / "index.html").read_text(encoding="utf-8").replace("<!-- ICP -->", footer)
+
     @app.get("/", include_in_schema=False)
-    def dashboard() -> FileResponse:
-        return FileResponse(STATIC_DIR / "index.html", headers={
+    def dashboard() -> HTMLResponse:
+        return HTMLResponse(dashboard_html, headers={
+            "Cache-Control": "no-store",
             "Content-Security-Policy": "default-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'",
             "Referrer-Policy": "no-referrer",
         })
