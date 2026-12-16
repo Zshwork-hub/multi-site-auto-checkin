@@ -57,11 +57,20 @@ def overview(request: Request, admin: User = Depends(admin_user), settings=Depen
     with settings.store._connection() as db:
         stats = dict(db.execute("""SELECT status,COUNT(*) FROM scheduled_runs
             WHERE day=? GROUP BY status""", (datetime.now(BEIJING).date().isoformat(),)))
+        issues = db.execute("""
+            SELECT s.user_id, u.username, s.task_id, s.status, s.notification_status
+            FROM scheduled_runs s JOIN platform_users u ON s.user_id = u.id
+            WHERE s.day=? AND (s.status IN ('failed','missed','interrupted','partial')
+                               OR s.notification_status='failed')
+            ORDER BY s.started_at DESC LIMIT 50
+        """, (datetime.now(BEIJING).date().isoformat(),)).fetchall()
         return {
+            "issues": [dict(issue) for issue in issues],
             "results": stats,
             "policy": guard.config(db), "users": db.execute("SELECT COUNT(*) FROM platform_users").fetchone()[0],
             "today": guard.count(db, "registrations"), "failures": guard.count(db, "failures"),
             "active": active, "queued": queued, "protected": bool(guard.count(db, "pause")),
+            "registration_protected": bool(guard.count(db, "registration_pause")),
             "events": [dict(r) for r in db.execute("SELECT at,message FROM guard_events ORDER BY id DESC LIMIT 10")],
             "modules": [dict(id=m["module_id"], name=m["display_name"], audience=m["audience"],
                              quota=guard.config(db, m["module_id"]), usage=guard.usage(db, m["module_id"]))

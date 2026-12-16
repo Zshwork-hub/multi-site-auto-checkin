@@ -124,9 +124,12 @@ class DailyTasks:
                     guard.pause(db, "可用内存不足" if low_memory else "定时队列持续满载")
             else:
                 self.pressure_since = None
-            event = db.execute("SELECT id,message FROM guard_events ORDER BY id DESC LIMIT 1").fetchone()
-            if event and guard.count(db, "pause") and guard.hit(db, f"alert:{event[0]}", 1, 3600):
-                self.notifier.submit(self.alert, admin.id, event[1])
+            for key in guard.PAUSES:
+                if guard.count(db, key):
+                    event = db.execute("SELECT id,message FROM guard_events WHERE id = "
+                                       "(SELECT value FROM guard_config WHERE key=?)", ("event:" + key,)).fetchone()
+                    if event and guard.hit(db, f"alert:{event[0]}", 1, 3600):
+                        self.notifier.submit(self.alert, admin.id, event[1])
         return policy
 
     def alert(self, owner, reason):
@@ -134,7 +137,7 @@ class DailyTasks:
         try:
             mode, token = self.settings.notification(owner)
             if token and mode != "off":
-                push_message(f"{reason}，已暂停注册、新增绑定与手动执行 30 分钟。", title="签到台安全提醒",
+                push_message(reason, title="签到台安全提醒",
                              token=self.settings.notification_token(token))
         except Exception:
             LOGGER.warning("管理员保护提醒发送失败")

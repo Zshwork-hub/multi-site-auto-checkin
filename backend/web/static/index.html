@@ -4,8 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
   <title>个人签到台</title>
-  <link rel="stylesheet" href="/assets/styles.css?v=5">
-  <script src="/assets/app.js?v=6" defer></script>
+  <link rel="stylesheet" href="/assets/styles.css?v=7">
+  <script src="/assets/app.js?v=8" defer></script>
 </head>
 <body>
   <header id="workspace-header" class="masthead">
@@ -19,6 +19,7 @@
         <details id="workspace-menu" class="workspace-menu">
           <summary>更多</summary>
           <div class="workspace-menu-items">
+            <button id="profile-settings" type="button" hidden>账号与安全</button>
             <button id="notification-settings" type="button" hidden>通知设置</button>
             <a href="/assets/guide.html">使用指南</a>
             <button id="sign-out" type="button" hidden>退出登录</button>
@@ -58,7 +59,7 @@
     <section id="today" class="today-panel" aria-labelledby="today-title" hidden>
       <div class="section-heading">
         <h1 id="today-title">今日签到</h1>
-        <span class="muted">北京时间</span>
+        <span id="today-date" class="muted">北京时间</span>
       </div>
       <p id="today-status" class="notice" role="status"></p>
       <div id="today-tasks"></div>
@@ -108,6 +109,7 @@
     <section id="admin" hidden>
       <div class="section-heading">
         <h1>平台管理</h1>
+        <button id="refresh-admin" type="button">刷新概览</button>
       </div>
       <div class="admin-nav" role="group" aria-label="管理功能">
         <button type="button" data-admin-view="admin-overview" aria-controls="admin-overview" aria-pressed="true">概览</button>
@@ -119,14 +121,15 @@
       <p class="notice" id="admin-status" role="status"></p>
       <section id="admin-overview" class="panel admin-panel"></section>
       <section id="admin-users-panel" class="panel admin-panel" hidden>
-          <h2>用户查询</h2>
+          <h2>用户管理</h2>
           <form id="user-search" class="search-form">
-            <label for="user-query">用户名、账号备注、模块编号或用户编号</label>
+            <label for="user-query" class="muted">按用户名、账号备注、模块编号或用户编号查找</label>
             <div class="search-controls">
-              <input id="user-query" type="search" maxlength="80">
+              <input id="user-query" type="search" placeholder="搜索用户或账号" autocomplete="off" maxlength="80">
               <button class="primary" type="submit">查询</button>
             </div>
           </form>
+          <p id="user-count" class="muted" role="status"></p>
           <div id="admin-users" aria-live="polite"></div>
       </section>
       <section id="admin-security" class="panel admin-panel" hidden></section>

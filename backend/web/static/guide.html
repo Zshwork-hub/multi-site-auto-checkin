@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>使用指南 · 个人签到台</title>
-  <link rel="stylesheet" href="/assets/styles.css">
+  <link rel="stylesheet" href="/assets/styles.css?v=7">
 </head>
 <body>
   <header class="masthead">
@@ -15,7 +15,7 @@
   </header>
   <main class="frame guide">
     <h1>使用指南</h1>
-    <p class="muted">第一次使用？注册后绑定账号，手动运行一次，再到「今日」确认定时计划。</p>
+    <p class="muted">首次使用先完成前三步。点配图可放大查看，手机上配图在步骤下方。</p>
     <nav class="guide-contents" aria-label="指南目录">
       <a href="#register">注册和登录</a>
       <a href="#bind">绑定米游社</a>
@@ -31,10 +31,15 @@
         <ol>
           <li>在登录页点击「立即注册」，填写 3～16 个字符的用户名和 12～64 个字符的密码。</li>
           <li>输入图形验证码并提交。验证码两分钟内有效，可点「换一张」。若名额已满请联系管理员。</li>
-          <li>注册成功后会进入签到台。以后用这组平台用户名和密码登录。</li>
+          <li>注册成功后自动登录。平台账号用于进入签到台，接下来还需绑定米游社账号。</li>
         </ol>
       </div>
-      <aside class="panel empty">平台账号用于登录签到台。米游社账号要在登录后单独绑定。请勿把验证码、二维码、密码或 Cookie 发给他人。</aside>
+      <figure>
+        <a href="/assets/guide/register.png?v=7" target="_blank" rel="noopener noreferrer" aria-label="放大查看注册页 · 验证码以当前页面为准（新窗口）">
+          <img src="/assets/guide/register.png?v=7" width="384" height="545" alt="注册页 · 验证码以当前页面为准">
+        </a>
+        <figcaption>注册页 · 验证码以当前页面为准</figcaption>
+      </figure>
     </section>
 
     <section id="bind" class="guide-step">
@@ -44,10 +49,15 @@
           <li>打开「账号」，点「绑定米游社账号」。可以为每个账号填一个备注。</li>
           <li>选择「扫码登录」，点「生成二维码」，用米游社 App 扫码确认。同一台手机可截图后从相册识别。也可选择短信验证码、账号密码或粘贴 Cookie。遇到图形验证，请本人完成。</li>
           <li>绑定成功后，在账号卡片展开角色列表，确认你要签到的游戏角色。需要绑定多个账号时，对每个账号重复操作。</li>
-          <li>已有账号新建角色后，在对应账号卡片点「更新游戏角色」，查看最新角色列表。</li>
+          <li>新增角色后，点账号卡片上的「更新游戏角色」。请勿分享登录二维码、验证码或 Cookie。</li>
         </ol>
       </div>
-      <figure><img src="/assets/guide/bind.png" width="354" height="441" alt="绑定米游社账号弹窗及登录方式" loading="lazy"></figure>
+      <figure>
+        <a href="/assets/guide/bind.png?v=7" target="_blank" rel="noopener noreferrer" aria-label="放大查看绑定账号 · 选择一种方式登录（新窗口）">
+          <img src="/assets/guide/bind.png?v=7" width="354" height="441" alt="绑定账号 · 选择一种方式登录">
+        </a>
+        <figcaption>绑定账号 · 选择一种方式登录</figcaption>
+      </figure>
     </section>
 
     <section id="checkin" class="guide-step">
@@ -57,15 +67,16 @@
           <li>先点「运行此账号」试签。选好模块和任务后，点「全部签到」可处理该任务下所有启用的账号。</li>
           <li>「今日」分别显示账号完成数和定时状态。手动运行成功后，定时任务仍可能显示「待执行」。</li>
           <li>「运行记录」保留北京时间当天及前六天。可按账号、任务筛选，勾选「仅看失败」，再点「查看详情」核对角色。</li>
-          <li>米游社登录失效时，在对应账号卡片点「更新登录」。</li>
+          <li>账号登录失效时，在原账号卡片点「更新登录」。若未看到，可展开「更多操作」。</li>
         </ul>
         <p>平台开启定时服务且你的任务和账号均已启用时，云端会按计划运行，关掉网页也可以。</p>
       </div>
-      <aside class="panel empty">
-        <h3>如何看进度</h3>
-        <p>已完成 1/2 个账号 · 07:15 定时 · 待执行</p>
-        <p class="muted">示例中还有一个账号未完成。可先等定时任务执行，再查看是否有失败记录。</p>
-      </aside>
+      <figure>
+        <a href="/assets/guide/checkin.png?v=7" target="_blank" rel="noopener noreferrer" aria-label="放大查看账号卡片 · 运行此账号或更新游戏角色（新窗口）">
+          <img src="/assets/guide/checkin.png?v=7" width="533" height="126" alt="账号卡片 · 运行此账号或更新游戏角色">
+        </a>
+        <figcaption>账号卡片 · 运行此账号或更新游戏角色</figcaption>
+      </figure>
     </section>
 
     <section id="notifications" class="guide-step">
@@ -77,7 +88,12 @@
           <li>点「发送测试」，再去微信确认收到消息。通知用于定时任务，手动签到请直接查看页面结果。</li>
         </ol>
       </div>
-      <figure><img src="/assets/guide/notifications.png" width="354" height="419" alt="通知设置弹窗中的推送码、发送条件和发送测试按钮" loading="lazy"></figure>
+      <figure>
+        <a href="/assets/guide/notifications.png?v=7" target="_blank" rel="noopener noreferrer" aria-label="放大查看微信通知 · 选择发送条件（新窗口）">
+          <img src="/assets/guide/notifications.png?v=7" width="354" height="419" alt="微信通知 · 选择发送条件">
+        </a>
+        <figcaption>微信通知 · 选择发送条件</figcaption>
+      </figure>
     </section>
 
     <section id="schedule" class="guide-step">
@@ -86,20 +102,31 @@
         <p>管理员在「管理台 → 模块与调度」找到任务，点「设置时间」，按北京时间填写，勾选「启用定时执行」并点「保存调度」。当天已定时执行过的任务次日按新时间执行。</p>
         <p>在「今日 → 定时设置」暂停或启用自己的任务。只想暂停一个账号时，在账号卡片的「更多操作 → 账号设置」中取消「启用账号」。</p>
       </div>
-      <figure><img src="/assets/guide/schedule.png" width="354" height="333" alt="管理员编辑每日运行时间和启用定时执行的弹窗" loading="lazy"></figure>
+      <figure>
+        <a href="/assets/guide/schedule.png?v=7" target="_blank" rel="noopener noreferrer" aria-label="放大查看管理员设置 · 按北京时间保存计划（新窗口）">
+          <img src="/assets/guide/schedule.png?v=7" width="504" height="334" alt="管理员设置 · 按北京时间保存计划">
+        </a>
+        <figcaption>管理员设置 · 按北京时间保存计划</figcaption>
+      </figure>
     </section>
     <section id="help" class="guide-step">
       <div>
         <h2>常见问题</h2>
+        <h3>怎么修改签到台用户名或密码？</h3>
+        <p>打开「更多 → 账号与安全」，输入当前密码。只改用户名时，新密码留空。只改密码时，保留原用户名。保存后所有设备都需重新登录，已绑定的游戏账号和定时任务不变。</p>
+        <h3>忘记平台密码怎么办？</h3>
+        <p>联系管理员获取密码重置链接。链接仅供本人使用，24 小时内有效，请勿转发。</p>
         <h3>已注册，为什么还不能绑定？</h3>
         <p>平台和各模块分别限制人数。一个用户在同一模块绑定多个账号，只占一个用户名额，每个账号分别占用绑定名额。请先确认模块是否开放、有无剩余名额。</p>
         <h3>提示操作频繁怎么办？</h3>
         <p>按页面提示等待。默认单账号手动执行需间隔 30 秒，批量执行和更新游戏角色各需间隔 3 分钟，管理员可调整。</p>
       </div>
-      <aside class="panel empty">
-        <h3>忘记密码或登录失效</h3>
-        <p>忘记平台密码时，联系管理员获取重置链接。若只有米游社登录失效，请在原账号上点「更新登录」，无需解绑。</p>
-      </aside>
+      <figure>
+        <a href="/assets/guide/help.png?v=7" target="_blank" rel="noopener noreferrer" aria-label="放大查看更多操作 · 更新登录与账号设置（新窗口）">
+          <img src="/assets/guide/help.png?v=7" width="533" height="176" alt="更多操作 · 更新登录与账号设置">
+        </a>
+        <figcaption>更多操作 · 更新登录与账号设置</figcaption>
+      </figure>
     </section>
     <p><a href="/">返回签到台</a></p>
   </main>

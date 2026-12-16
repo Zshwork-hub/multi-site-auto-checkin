@@ -131,6 +131,7 @@ async function loadCatalog() {
 function renderToday() {
   if (!platformUser) return;
   const now = new Date();
+  byId("today-date").textContent = new Intl.DateTimeFormat("zh-CN", {timeZone:"Asia/Shanghai",month:"long",day:"numeric",weekday:"short"}).format(now);
   const board = byId("today-tasks");
   board.replaceChildren();
   for (const module of catalog) {
@@ -163,6 +164,10 @@ function renderToday() {
       if (completed < enabledBindings.size && !issues.length) {
         const link = node("a", "查看待处理账号");
         link.href = "#accounts";
+        link.addEventListener("click", () => {
+          byId("module-select").value = module.module_id;
+          chooseTasks(task.task_id);
+        });
         actions.append(link);
       }
       if (latest.length) actions.append(button("查看记录", () => {
@@ -173,6 +178,13 @@ function renderToday() {
         else location.hash = "#history";
       }));
       const row = adminRow(task.name, detail, actions, status);
+      if (enabledBindings.size) {
+        const progress = node("progress");
+        progress.max = enabledBindings.size;
+        progress.value = completed;
+        progress.setAttribute("aria-label", task.name + "完成账号数");
+        row.firstElementChild.append(progress);
+      }
       const feedback = node("p", taskMessages.get(task.task_id) || "", "notice error");
       feedback.setAttribute("role", "status");
       row.firstElementChild.append(feedback);
@@ -187,6 +199,8 @@ function renderToday() {
       }
       if (module.audience !== "paused") {
         const controls = node("details", "", "task-actions");
+        const note = !schedulerEnabled ? "定时服务未启动，请联系管理员启动服务。"
+          : !task.scheduled ? "管理员已暂停该计划。" : !enabledBindings.size ? "请先在账号设置中启用账号。" : "";
         const toggle = button(task.enabled ? "暂停我的任务" : "启用我的任务", async () => {
           toggle.disabled = true;
           taskMessages.delete(task.task_id);
@@ -201,13 +215,19 @@ function renderToday() {
             toggle.disabled = false;
           }
         });
-        controls.append(node("summary", "定时设置"), toggle);
+        controls.append(node("summary", "定时设置"), node("p", task.enabled ? "个人任务已启用" : "个人任务已暂停", "muted"));
+        if (note) controls.append(node("p", note, "muted"));
+        controls.append(toggle);
         actions.append(controls);
       }
       board.append(row);
     }
   }
-  if (!board.children.length) board.append(node("p", "绑定账号后可查看任务计划和结果。", "muted"));
+  if (!board.children.length) {
+    const intro = empty("尚未绑定账号", "绑定后可以在这里查看定时计划和签到结果。");
+    intro.append(button("去绑定账号", () => { location.hash = "#accounts"; }));
+    board.append(intro);
+  }
 }
 
 function editBinding(credential) {
@@ -276,7 +296,9 @@ function renderAccounts(revealRolesFor) {
     const recovering = reason?.error || Boolean(failure);
     const querying = pending.has(id);
     const accountState = !credential.enabled ? "已暂停" : querying ? "正在查询角色"
-      : reason?.error ? "待处理" : failure ? "今日有异常" : latest.some(row => row.status === "success") ? "今日已处理" : "";
+      : reason?.error ? "待处理" : failure ? "今日有异常" : latest.some(row => row.status === "running") ? "正在执行"
+      : latest.length ? (latest.every(row => row.status === "success") ? "今日已处理" : "待确认")
+      : platformUser ? "今日未执行" : "";
     const stateClass = credential.enabled && querying ? "running" : credential.enabled && recovering ? "failed" : "";
     if (accountState) heading.append(node("span", accountState, `status ${stateClass}`));
     heading.prepend(identity);
@@ -885,7 +907,7 @@ function expireSession(reason = "expired") {
   for (const input of document.querySelectorAll("input, textarea")) input.value = "";
   for (const select of document.querySelectorAll("select")) select.replaceChildren();
   document.body.replaceChildren(node("p", "正在重新加载签到台…", "frame"));
-  location.replace(location.pathname + (reason === "expired" ? "?expired=1" : ""));
+  location.replace(location.pathname + (reason === "expired" ? "?expired=1" : reason === "updated" ? "?updated=1" : ""));
 }
 
 let checkingSession = false;
@@ -986,17 +1008,18 @@ function acceptAuthLink() {
 async function showWorkspace() {
   if (platformRequiresLogin && !platformUser) return;
   const admin = platformUser?.role === "admin";
-  const viewingSchedule = admin && location.hash === "#admin-schedules";
-  const viewingAdmin = admin && (location.hash === "#admin" || viewingSchedule);
+  const panel = adminViews.find(view => "#" + view.dataset.adminView === location.hash)?.dataset.adminView;
+  const viewingAdmin = admin && (location.hash === "#admin" || Boolean(panel));
   byId("platform-auth").hidden = true;
   byId("workspace").hidden = viewingAdmin;
   byId("workspace-nav").hidden = false;
   byId("today-link").hidden = !platformUser;
   byId("sign-out").hidden = !platformUser;
+  byId("profile-settings").hidden = !platformUser;
   byId("notification-settings").hidden = !platformUser;
   byId("admin-link").hidden = !admin;
   byId("admin").hidden = !viewingAdmin;
-  if (viewingAdmin) selectAdminView(viewingSchedule ? "admin-schedules" : "admin-overview");
+  if (viewingAdmin) selectAdminView(panel || "admin-overview", false);
   const currentPage = viewingAdmin ? "#admin" : ["#accounts", "#history"].includes(location.hash)
     ? location.hash : platformUser ? "#today" : "#accounts";
   for (const id of ["today", "accounts", "history"]) byId(id).hidden = currentPage !== `#${id}`;
@@ -1034,7 +1057,10 @@ async function initializePlatform() {
         if (error.status !== 401) throw error;
         byId("platform-auth").hidden = false;
         setAuthMode(false);
-        if (location.search === "?expired=1") {
+        if (location.search === "?updated=1") {
+          window.history.replaceState(null, "", location.pathname);
+          notice(byId("auth-status"), "账号信息已更新，请使用最新的用户名和密码重新登录。");
+        } else if (location.search === "?expired=1") {
           window.history.replaceState(null, "", location.pathname + location.hash);
           notice(byId("auth-status"), "签到台登录已过期，请重新登录。", true);
         }
@@ -1152,18 +1178,46 @@ async function inspectPlatformUser(id) {
   }
 }
 
-async function refreshAdmin() {
+let userRequest = 0;
+async function refreshUsers() {
+  const seq = ++userRequest;
+  const count = byId("user-count");
+  const list = byId("admin-users");
+  count.textContent = "正在查找…";
   try {
-    const query = encodeURIComponent(byId("user-query").value);
-    const [users, limits] = await Promise.all([api(`/api/admin/users?q=${query}`), api("/api/admin/protection")]);
+    const query = encodeURIComponent(byId("user-query").value.trim());
+    const users = await api("/api/admin/users?q=" + query);
+    if (seq !== userRequest) return;
+    count.textContent = users.length ? "共 " + users.length + " 位用户" : "没有匹配的用户，请换个关键词。";
+    list.replaceChildren(...users.map(user => {
+      const last = user.last_login ? dateFormat.format(new Date(user.last_login * 1000)) : "暂无记录";
+      const row = adminRow(user.username, user.binding_count + " 个绑定 · 最近登录 " + last,
+        button("查看资料", () => inspectPlatformUser(user.id)));
+      if (user.role === "admin" || !user.enabled) row.querySelector(".history-label").append(
+        node("span", user.enabled ? "管理员" : "已暂停", "status"));
+      return row;
+    }));
+  } catch (error) {
+    if (seq === userRequest) { list.replaceChildren(); count.textContent = error.message; }
+  }
+}
+
+async function refreshAdmin() {
+  const refresh = byId("refresh-admin");
+  refresh.disabled = true;
+  refresh.textContent = "刷新中…";
+  try {
+    const limits = await api("/api/admin/protection");
     protection = limits;
     renderProtection(limits);
-    byId("admin-users").replaceChildren(...users.map(user => adminRow(user.username,
-      `${user.binding_count} 个绑定 · ${user.enabled ? "可访问" : "已暂停"}`, button("查看资料", () => inspectPlatformUser(user.id)))));
-    if (!users.length) byId("admin-users").append(node("p", "没有找到匹配的用户", "muted"));
     renderSchedules();
+    if (!byId("admin-users-panel").hidden) await refreshUsers();
+    notice(byId("admin-status"), "");
   } catch (error) {
     notice(byId("admin-status"), error.message, true);
+  } finally {
+    refresh.disabled = false;
+    refresh.textContent = "刷新概览";
   }
 }
 
@@ -1177,12 +1231,15 @@ function settingForm(fields, save, onSave) {
   form.addEventListener("submit", async event => {
     event.preventDefault();
     submit.disabled = true;
+    submit.textContent = "保存中…";
+    notice(feedback, "");
     try {
       await onSave(feedback);
     } catch (error) {
       notice(feedback, error.message, true);
     } finally {
       submit.disabled = false;
+      submit.textContent = save;
     }
   });
   return form;
@@ -1194,7 +1251,10 @@ function settingField(label, control) {
   return field;
 }
 
-function selectAdminView(panelId) {
+function selectAdminView(panelId, load = true) {
+  byId("refresh-admin").hidden = panelId !== "admin-overview";
+  notice(byId("admin-status"), "");
+  if (load && panelId === "admin-users-panel") void refreshUsers();
   for (const view of adminViews) {
     const selected = view.dataset.adminView === panelId;
     view.setAttribute("aria-pressed", String(selected));
@@ -1213,9 +1273,8 @@ function renderSchedules() {
     const group = node("div", "", "schedule-group");
     const info = protection.modules.find(m => m.id === module.module_id);
     if (!info) continue;
-    const heading = adminRow(module.display_name, modes[info.audience] + " · " +
-      info.usage.people + "/" + info.quota.people + " 人 · " + info.usage.total + "/" + info.quota.total + " 个账号",
-      button("模块设置", () => moduleSettings(info)));
+    const heading = adminRow(module.display_name, modes[info.audience], button("模块设置", () => moduleSettings(info)));
+    heading.firstElementChild.append(capacity(info));
     heading.classList.add("schedule-module");
     group.append(heading);
     for (const task of module.tasks) {
@@ -1373,6 +1432,41 @@ byId("notification-settings").addEventListener("click", () => {
   byId("workspace-menu").open = false;
   void showNotificationSettings();
 });
+byId("profile-settings").addEventListener("click", () => {
+  byId("workspace-menu").open = false;
+  if (!platformUser) return;
+  const username = Object.assign(node("input"), {
+    value: platformUser.username, required: true, autocomplete: "username",
+    maxLength: Math.max(16, platformUser.username.length), minLength: 3
+  });
+  const passwordField = (current = false) => Object.assign(node("input"), {
+    type: "password", autocomplete: current ? "current-password" : "new-password",
+    required: current, maxLength: current ? 128 : 64
+  });
+  const current = passwordField(true);
+  const next = passwordField();
+  const confirm = passwordField();
+  next.placeholder = "不修改密码请留空";
+  const form = settingForm([
+    settingField("签到台用户名", username),
+    settingField("当前密码", current),
+    settingField("新密码（12～64 个字符）", next),
+    settingField("确认新密码", confirm),
+    node("p", "保存后所有设备需重新登录。已绑定的账号和定时任务不变。", "muted")
+  ], "保存并重新登录", async () => {
+    if (next.value !== confirm.value) throw new Error("两次输入的新密码不一致");
+    if (next.value && Array.from(next.value).length < 12) throw new Error("新密码至少需要 12 个字符");
+    const changes = { current_password: current.value };
+    if (username.value.trim() !== platformUser.username) changes.username = username.value.trim();
+    if (next.value) changes.new_password = next.value;
+    if (!changes.new_password && changes.username === undefined) throw new Error("请修改用户名或填写新密码");
+    await api("/api/auth/profile", "PUT", changes);
+    sessionChannel?.postMessage("changed");
+    expireSession("updated");
+  });
+  adminDialog("账号与安全", form);
+});
+
 byId("sign-out").addEventListener("click", async () => {
   try {
     await api("/api/auth/logout", "POST");
@@ -1384,16 +1478,22 @@ byId("sign-out").addEventListener("click", async () => {
 });
 byId("user-search").addEventListener("submit", event => {
   event.preventDefault();
-  void refreshAdmin();
+  void refreshUsers();
 });
+byId("user-query").addEventListener("search", refreshUsers);
+byId("refresh-admin").onclick = refreshAdmin;
 for (const control of adminViews) {
-  control.addEventListener("click", () => {
-    const view = control.dataset.adminView;
-    const hash = view === "admin-schedules" ? "#admin-schedules" : "#admin";
-    if (location.hash !== hash) window.history.replaceState(null, "", hash);
-    selectAdminView(view);
-  });
+  control.addEventListener("click", () => showAdminPanel(control.dataset.adminView));
 }
+document.addEventListener("click", event => {
+  if (!byId("workspace-menu").contains(event.target)) byId("workspace-menu").open = false;
+});
+document.addEventListener("keydown", event => {
+  if (event.key === "Escape" && byId("workspace-menu").open) {
+    byId("workspace-menu").open = false;
+    byId("workspace-menu").querySelector("summary").focus();
+  }
+});
 const modes = { all: "正常开放", existing: "暂停新增用户", selected: "指定用户", admin: "仅管理员", paused: "暂停服务" };
 let protection;
 
@@ -1414,6 +1514,13 @@ async function moduleMembers(module) {
   try {
     const members = await api(path);
     const list = node("div");
+    const search = node("input");
+    search.type = "search";
+    search.placeholder = "搜索用户名";
+    search.setAttribute("aria-label", "搜索模块用户");
+    const count = node("p", "", "muted");
+    count.setAttribute("role", "status");
+    const rows = [];
     for (const user of members) {
       const select = node("select");
       select.setAttribute("aria-label", user.username + " 的权限");
@@ -1432,12 +1539,25 @@ async function moduleMembers(module) {
           notice(feedback, error.message, true);
         } finally { select.disabled = false; }
       };
-      list.append(adminRow(user.username, user.bindings + " 个绑定", select), feedback);
+      const row = adminRow(user.username, user.bindings + " 个绑定", select);
+      row.firstElementChild.append(feedback);
+      list.append(row);
+      rows.push([user.username.toLowerCase(), row]);
     }
+    search.oninput = () => {
+      const term = search.value.trim().toLowerCase();
+      let matches = 0;
+      for (const [name, row] of rows) {
+        row.hidden = !name.includes(term);
+        if (!row.hidden) matches++;
+      }
+      count.textContent = matches ? "共 " + matches + " 位用户" : "没有匹配的用户";
+    };
+    search.oninput();
     adminDialog(module.name + " · 用户权限",
-      node("p", "指定开放用于「指定用户」模式。禁止使用会暂停该用户的任务，保留原绑定与名额。", "muted"),
-      members.length ? list : node("p", "暂无普通用户"));
-  } catch (error) { notice(byId("admin-status"), error.message, true); }
+      node("p", "修改后立即生效。「指定开放」仅用于指定用户模式。禁止使用会暂停任务并保留名额。", "muted"),
+      button("返回模块设置", () => moduleSettings(module)), search, count, list);
+  } catch (error) { adminDialog(module.name, node("p", error.message, "notice error"), button("返回设置", () => moduleSettings(module))); }
 }
 
 function moduleSettings(module) {
@@ -1452,26 +1572,94 @@ function moduleSettings(module) {
     await loadCatalog();
     await refreshAdmin();
     byId("admin-dialog").close();
-  }), button("管理用户权限", () => moduleMembers(module)));
+  }), button("管理用户权限", () => {
+    if ((picker.value !== module.audience || Object.entries(fields.read()).some(([k,v]) => module.quota[k] !== v))
+        && !window.confirm("模块设置尚未保存。放弃修改并查看用户权限？")) return;
+    void moduleMembers(module);
+  }));
+}
+
+function showAdminPanel(id) {
+  window.history.replaceState(null, "", id === "admin-overview" ? "#admin" : "#" + id);
+  selectAdminView(id);
+  window.scrollTo(0, 0);
+}
+
+function metric(title, value, detail, panel, warning = false) {
+  const item = button("", () => showAdminPanel(panel));
+  item.className = "metric" + (warning ? " attention" : "");
+  item.append(node("span", title), node("strong", String(value)), node("span", detail, "muted"));
+  return item;
+}
+
+function renderOverview(data) {
+  const { policy, results, issues } = data;
+  const warning = data.protected || data.registration_protected || policy.maintenance;
+  const mode = data.protected ? "资源保护中" : policy.maintenance ? "维护中" :
+    data.registration_protected ? "注册保护中" :
+    !policy.registration ? "注册已关闭" : data.users >= policy.users ? "注册已满" :
+    data.today >= policy.daily ? "今日名额已满" : "开放注册";
+  const head = node("div", "", "overview-title");
+  head.append(node("h2", "今日概览"), node("span", mode, "status " + (warning ? "partial" : "success")));
+  const metrics = node("div", "", "metrics");
+  const failures = ["failed", "partial", "interrupted", "missed"].reduce((n,k) => n + (results[k] || 0), 0);
+  metrics.append(metric("定时成功", results.success || 0, failures + " 次异常", "admin-schedules", failures > 0),
+    metric("执行中", data.active, data.queued + " 个排队中", "admin-schedules"),
+    metric("平台用户", data.users + " / " + policy.users, "今日新增 " + data.today + " 人", "admin-users-panel"),
+    metric("注册失败", data.failures, data.failures ? "查看安全防护" : "今日无失败", "admin-security", data.failures > 0));
+  const root = byId("admin-overview");
+  root.replaceChildren(head);
+  if (data.protected) root.append(node("p","资源保护期间暂停注册、新增绑定和手动执行。","notice error"));
+  if (data.registration_protected) root.append(node("p","注册请求过多，暂时停止新用户注册。","notice error"));
+  if (policy.maintenance) root.append(node("p","维护中，普通用户访问与定时任务已暂停。","notice error"));
+  if (!schedulerEnabled) root.append(node("p","定时服务尚未启动，保存的计划暂不会执行。","notice error"));
+  root.append(node("h3", "需要处理"));
+  if (!issues.length) root.append(node("p","今天暂无定时或通知异常。","muted"));
+  const tasks = catalog.flatMap(module => module.tasks);
+  for (const issue of issues) {
+    const task = tasks.find(item => item.task_id === issue.task_id);
+    const reason = [issue.status !== "success" && statusLabels[issue.status],
+      issue.notification_status === "failed" && "微信通知失败"].filter(Boolean).join(" · ");
+    const row = adminRow(issue.username, (task?.name || issue.task_id) + " · " + reason,
+      button("查看详情", () => inspectPlatformUser(issue.user_id)));
+    row.classList.add("attention-row");
+    root.append(row);
+  }
+  if (issues.length === 50) root.append(node("p","仅显示最近 50 项。","muted"));
+  root.append(metrics, node("h3", "模块使用情况"));
+  for (const m of data.modules) {
+    const row = adminRow(m.name, modes[m.audience], button("管理模块", () => moduleSettings(m)));
+    row.firstElementChild.append(capacity(m));
+    root.append(row);
+  }
+}
+
+function capacity(info) {
+  const wrap = node("div", "", "capacity");
+  for (const [key, title] of [["people","用户"],["total","账号"]]) {
+    const used = info.usage[key], limit = info.quota[key];
+    const part = node("span", title + " " + used + " / " + limit + (used >= limit ? " · 已满" : ""));
+    const meter = node("progress");
+    meter.max = limit;
+    meter.value = Math.min(used, limit);
+    meter.setAttribute("aria-label", info.name + title + "名额");
+    part.append(meter);
+    wrap.append(part);
+  }
+  return wrap;
 }
 
 function renderProtection(data) {
   const policy = data.policy;
-  const summary = byId("admin-overview");
-  const status = data.protected ? "保护模式 · 暂停注册、绑定与手动任务" : policy.maintenance ? "维护中" :
-    policy.registration ? "开放注册" : "注册已关闭";
-  summary.replaceChildren(node("h2", status),
-    adminRow("平台用户", data.users + " / " + policy.users + " 人 · 今日新增 " + data.today),
-    adminRow("任务", data.active + " 个执行中 · " + data.queued + " 个定时任务待执行"),
-    adminRow("今日定时", (data.results.success || 0) + " 次成功 · " +
-      ["failed", "partial", "interrupted", "missed"].reduce((n, key) => n + (data.results[key] || 0), 0) + " 次异常"),
-    adminRow("今日注册失败", data.failures + " 次", button("查看防护", () => selectAdminView("admin-security"))));
+  renderOverview(data);
   const security = numberFields({
     per_ip: ["每个 IP 每日注册",1,100], failures: ["10 分钟失败上限",2,30],
     ban_minutes: ["限制注册时长（分钟）",1,240], sms: ["每个手机号每日短信",1,20],
     manual: ["单账号间隔（秒）",10,3600], batch: ["批量间隔（秒）",30,3600], sync: ["刷新角色间隔（秒）",30,3600],
     workers: ["并发任务上限",1,3], queue: ["定时队列上限",1,100]
   }, policy);
+  const controls = [...security.group.children];
+  for (const [i, title] of [[0, "注册与短信"], [4, "手动操作间隔"], [7, "服务器负载"]]) controls[i].before(node("h3", title));
   const platform = numberFields({ users: ["用户总上限",1,500], daily: ["每日新增上限",1,500] }, policy);
   const registrationToggle = node("input");
   const maintenance = node("input");
@@ -1479,18 +1667,20 @@ function renderProtection(data) {
   registrationToggle.checked = policy.registration;
   maintenance.checked = policy.maintenance;
   const save = async (feedback, changes) => {
+    if (changes.maintenance && !policy.maintenance &&
+        !window.confirm("开启维护模式将暂停普通用户访问和定时任务，确认开启？")) return;
     const next = { ...policy, ...changes };
     await api("/api/admin/protection", "PUT", next);
     Object.assign(policy, changes);
-    renderProtection(data);
-    notice(byId("admin-status"), "设置已保存");
+    renderOverview(data);
+    notice(feedback, "设置已保存");
   };
   byId("admin-platform").replaceChildren(node("h2", "平台设置"),
     settingForm([settingField("开放注册 ", registrationToggle), platform.group,
       settingField("维护模式（暂停普通用户访问与定时任务） ", maintenance)], "保存平台设置",
       feedback => save(feedback, { ...platform.read(), registration: registrationToggle.checked, maintenance: maintenance.checked })));
   byId("admin-security").replaceChildren(node("h2", "安全防护"),
-    node("p", "注册需图形验证码。异常保护持续 30 分钟，告警发送到管理员已启用的个人通知。", "muted"),
+    node("p", "注册请求过多仅暂停注册。服务器资源不足时还会暂停新增绑定和手动执行。两种保护各持续 30 分钟。", "muted"),
     settingForm([security.group], "保存防护设置", feedback => save(feedback, security.read())),
     node("h3", "近期保护记录"), ...data.events.map(e => adminRow(e.message, dateFormat.format(new Date(e.at * 1000)))),
     ...(data.events.length ? [] : [node("p", "暂无异常", "muted")]));

@@ -149,7 +149,7 @@ class PlatformSettings:
             rows = db.execute(
                 "SELECT task_id, planned_at, status, notification_status FROM scheduled_runs "
                 "WHERE user_id = ? AND day >= ? "
-                "AND (status IN ('missed', 'failed', 'interrupted') OR notification_status = 'failed') "
+                "AND (status IN ('missed', 'failed', 'interrupted', 'partial') OR notification_status = 'failed') "
                 "ORDER BY planned_at DESC LIMIT ?", (user_id, run_history_start(datetime.now(BEIJING)).date().isoformat(), limit),
             ).fetchall()
         return [dict(row) for row in rows]

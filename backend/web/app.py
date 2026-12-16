@@ -171,8 +171,19 @@ def create_app(
             if multiuser and request.method not in {"GET", "HEAD", "OPTIONS"} and origin != expected_origin:
                 return JSONResponse({"detail": "请在签到台页面内操作"}, status_code=403)
         response = await call_next(request)
-        if is_api:
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["Referrer-Policy"] = "no-referrer"
+        html = response.headers.get("content-type", "").startswith("text/html")
+        if is_api or html:
             response.headers["Cache-Control"] = "no-store"
+        if html:
+            response.headers.setdefault("Content-Security-Policy", (
+                "default-src 'self'; img-src 'self' data:; frame-ancestors 'none'; "
+                "base-uri 'none'; object-src 'none'; form-action 'self'"
+            ))
+            response.headers["X-Frame-Options"] = (
+                "SAMEORIGIN" if request.url.path == "/mihoyo-verification" else "DENY"
+            )
         return response
 
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=allowed_hosts)
@@ -203,11 +214,7 @@ def create_app(
 
     @app.get("/", include_in_schema=False)
     def dashboard() -> HTMLResponse:
-        return HTMLResponse(dashboard_html, headers={
-            "Cache-Control": "no-store",
-            "Content-Security-Policy": "default-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'",
-            "Referrer-Policy": "no-referrer",
-        })
+        return HTMLResponse(dashboard_html)
 
     @app.get("/mihoyo-verification", include_in_schema=False)
     def verification_frame() -> FileResponse:

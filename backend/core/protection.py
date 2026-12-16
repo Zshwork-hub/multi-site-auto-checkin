@@ -92,17 +92,24 @@ def cooldown(store, key, seconds, maximum=1):
             raise Limited(f"操作频繁，请在 {max(1, left-int(time.time()))} 秒后重试")
 
 
-def pause(db, reason):
-    if count(db, "pause"):
+PAUSES = {"pause": ("资源保护", "注册、新增绑定与手动执行"),
+          "registration_pause": ("注册保护", "新用户注册")}
+
+
+def pause(db, reason, *, registration_only=False):
+    key = "registration_pause" if registration_only else "pause"
+    if not hit(db, key, 1, 1800):
         return
-    hit(db, "pause", 1, 1800)
-    db.execute("INSERT INTO guard_events(at,message) VALUES(?,?)", (int(time.time()), reason))
+    label, operations = PAUSES[key]
+    message = f"{label} · {reason}，暂停{operations} 30 分钟"
+    event = db.execute("INSERT INTO guard_events(at,message) VALUES(?,?)", (int(time.time()), message))
+    db.execute("INSERT OR REPLACE INTO guard_config VALUES(?,?)", ("event:" + key, str(event.lastrowid)))
     db.execute("DELETE FROM guard_events WHERE id <= (SELECT MAX(id)-50 FROM guard_events)")
 
 
 def check_open(db):
     policy = config(db)
-    if not policy.registration or policy.maintenance or count(db, 'pause'):
+    if not policy.registration or policy.maintenance or any(count(db, k) for k in PAUSES):
         raise Limited("暂时停止注册，请稍后再试")
     if db.execute("SELECT COUNT(*) FROM platform_users").fetchone()[0] >= policy.users:
         raise Limited("平台注册名额已满")

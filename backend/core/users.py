@@ -168,6 +168,38 @@ class UserStore:
             token = self._new_session(db, user.id)
         return user, token
 
+    def update_profile(self, user: User, current: str, username: str | None, password: str | None) -> None:
+        name = user.username if username is None else username.strip()
+        if name != user.username and not re.fullmatch(r"[\w.-]{3,16}", name):
+            raise ValueError("用户名须为 3 至 16 个字符，可用文字、数字、下划线、点或短横线")
+        if password is not None:
+            _validate_password(password)
+        elif name == user.username:
+            raise ValueError("请修改用户名或填写新密码")
+        with self.store._connection() as db:
+            row = db.execute("SELECT salt,password_hash FROM platform_users WHERE id=? AND enabled=1",
+                             (user.id,)).fetchone()
+        if not row or not hmac.compare_digest(_password_hash(current, row["salt"]), row["password_hash"]):
+            raise ValueError("当前密码不正确")
+        if password == current:
+            raise ValueError("新密码不能与当前密码相同")
+        # 改名也轮换盐，避免并发登录在撤销会话后仍能使用旧用户名完成登录。
+        salt = secrets.token_bytes(16)
+        digest = _password_hash(password if password is not None else current, salt)
+        with self.store._connection() as db:
+            db.execute("BEGIN IMMEDIATE")
+            if db.execute("SELECT 1 FROM platform_users WHERE username_key=? AND id<>?",
+                          (name.casefold(), user.id)).fetchone():
+                raise ValueError("用户名已被使用")
+            changed = db.execute(
+                "UPDATE platform_users SET username=?,username_key=?,salt=?,password_hash=? "
+                "WHERE id=? AND username=? AND password_hash=? AND enabled=1",
+                (name, name.casefold(), salt, digest, user.id, user.username, row["password_hash"]))
+            if not changed.rowcount:
+                raise ValueError("账号状态已变化，请重新登录")
+            db.execute("DELETE FROM platform_sessions WHERE user_id=?", (user.id,))
+            db.execute("DELETE FROM password_resets WHERE user_id=?", (user.id,))
+
     def allow_auth_attempt(self, source: str) -> bool:
         now = int(time.time())
         with self.store._connection() as db:

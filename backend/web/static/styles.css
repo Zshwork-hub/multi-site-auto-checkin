@@ -277,7 +277,7 @@ dialog::backdrop { background: #172b286b; }
 .guide-contents a { background: var(--soft); }
 .guide-step {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 320px);
+  grid-template-columns: minmax(0, 1fr) minmax(300px, 39%);
   align-items: start;
   gap: clamp(16px, 5vw, 50px);
   border-top: 1px solid var(--line);
@@ -285,7 +285,23 @@ dialog::backdrop { background: #172b286b; }
 }
 .guide-step ol, .guide-step ul { padding-inline-start: 1.4em; }
 .guide-step li + li, .guide-step p { margin-top: 10px; }
-.guide-step figure { margin: 0; }
+.guide { counter-reset: step; }
+.guide-step { counter-increment: step; scroll-margin-top: 18px; }
+.guide-step h2 { display: flex; align-items: center; gap: 12px; margin-bottom: 18px; }
+.guide-step h2::before { content: counter(step, decimal-leading-zero); color: var(--accent); font: 600 16px ui-monospace, monospace; background: var(--soft); padding: 7px; border-radius: 8px; }
+.guide-step h3 { margin-top: 20px; }
+.guide-step figure { margin: 0; align-self: center; justify-self: center; width: 100%; }
+.guide-step > div { align-self: center; }
+.guide-step:is(#register, #bind, #notifications) figure { max-width: 330px; }
+.guide-step figure a:focus-visible { border-radius: 12px; }
+.task-actions p { max-width: 24em; text-align: right; }
+#admin-dialog-body .history-row select { max-width: 46%; }
+#admin-dialog-body .history-row .notice { margin: 5px 0; padding: 4px 8px; }
+.guide-step figure a { display: block; cursor: zoom-in; }
+.guide-step figcaption { text-align: center; margin-top: 10px; font-size: 14px; color: var(--muted); }
+.guide-step :is(ol,ul,p) { line-height: 1.85; }
+.guide-step :is(ol,ul) { margin: 0; }
+.guide > .guide-contents { gap: 8px; }
 .guide-step img {
   display: block;
   width: 100%;
@@ -309,11 +325,103 @@ dialog::backdrop { background: #172b286b; }
   #workspace-nav { gap: 4px; }
   .login-methods { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .guide-step { grid-template-columns: minmax(0, 1fr); }
-  .guide-step figure { width: min(100%, 320px); }
+  .guide-step figure { width: min(100%, 400px); }
 }
 @media (max-width: 360px) {
   .search-controls, .sms-controls, .copy-controls { grid-template-columns: 1fr; }
   .toolbar-filters { width: 100%; }
   .toolbar-filters select { flex: 1 1 auto; }
   #login-dialog:has(#mihoyo-verification:not([hidden])) { width: 100%; }
+}
+
+/* 共用的标题、操作反馈和进度 */
+.brand { display: inline-flex; align-items: center; gap: 10px; }
+.brand::before {
+  content: "✓"; display: grid; place-items: center; width: 32px; height: 32px;
+  border-radius: 11px; background: var(--accent); color: white; font-size: 21px;
+}
+.workspace-menu > summary::after { content: "⌄"; margin-left: 5px; }
+.workspace-menu[open] > summary { background: var(--soft); border-radius: 9px; }
+.workspace-menu-items { min-width: 140px; top: calc(100% + 5px); }
+.workspace-menu-items > * { justify-content: flex-start; padding-inline: 12px; }
+button, nav a, input { transition: background-color .15s, border-color .15s; }
+input::placeholder { color: #61726c; }
+input[type="checkbox"], progress { accent-color: var(--accent); }
+input[type="checkbox"] { width: 18px; height: 18px; vertical-align: middle; }
+progress { display: block; width: 100%; height: 6px; border: none; border-radius: 6px; overflow: hidden; background: #dfebe4; }
+progress::-webkit-progress-bar { background: #dfebe4; }
+progress::-webkit-progress-value { background: var(--accent); border-radius: 6px; }
+#today-tasks progress { margin: 15px 0 4px; max-width: 380px; }
+#today-tasks .empty button { margin-top: 16px; }
+#today-tasks .history-row { flex-wrap: wrap; }
+#today-tasks .history-row-body { min-width: min(100%, 280px); }
+.today-issues { padding: 12px 12px 12px 30px; border-radius: 10px; background: var(--danger-bg); }
+#today-date { font-weight: 600; }
+.auth-panel h1 { font-size: 26px; }
+.auth-panel .actions { display: grid; grid-template-columns: 1fr auto; }
+#auth-submit { grid-column: 1 / -1; }
+#auth-switch { justify-self: start; padding-left: 0; }
+#workspace > section + section { margin-top: 0; }
+#workspace > section > .section-heading :is(h1,h2), #admin h1 { font-size: clamp(24px, 3vw, 30px); }
+.admin-panel h2 { font-size: 21px; }
+#admin .admin-nav { background: transparent; padding: 0; gap: 4px; }
+#admin .admin-nav button { color: var(--muted); padding-inline: 12px; text-align: left; }
+#admin .admin-nav button[aria-pressed="true"] { background: var(--accent); color: white; box-shadow: none; }
+#admin { display: grid; grid-template-columns: 172px minmax(0, 1fr); column-gap: 26px; align-items: start; }
+#admin > .section-heading { grid-column: 1/-1; margin-bottom: 22px; }
+#admin .admin-nav { display: grid; width: 100%; position: sticky; top: 90px; grid-row: 2/5; }
+#admin .admin-nav button::before { content: ""; display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: currentColor; margin: 0 12px 2px 4px; }
+#admin-status, .admin-panel { grid-column: 2; min-width: 0; }
+.overview-title { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 14px; }
+.metrics { display: grid; grid-template-columns: repeat(4, minmax(0,1fr)); background: #f2f7f4; border-radius: 14px; }
+.metric { display: grid; gap: 4px; text-align: left; border: 0; background: transparent; padding: 16px; font-weight: 500; }
+.metric strong { font-size: clamp(22px, 2.4vw, 30px); color: var(--accent); font-variant-numeric: tabular-nums; }
+.metric.attention .muted, .attention-row .muted { color: var(--danger); font-weight: 600; }
+#admin-overview h3 { margin: 26px 0 8px; }
+#admin-overview h3 + .history-row { padding-top: 4px; }
+#admin .history-row button { background: var(--soft); }
+#admin .history-row button:hover { background: #d8ebdf; }
+#admin-overview { border: 0; }
+#admin-overview .metrics { margin-top: 22px; }
+#admin-overview .attention-row button { background: var(--accent); color: white; }
+#admin-overview .attention-row button:hover { background: var(--accent-hover); }
+.capacity { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 18px; max-width: 420px; color: var(--muted); font-size: 14px; margin-top: 8px; }
+.capacity progress { margin-top: 6px; }
+#admin .schedule-module { padding: 16px; }
+#admin .schedule-group + .schedule-group { border: 0; padding-top: 14px; }
+.policy-grid { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 14px 20px; }
+.policy-grid h3 { grid-column: 1/-1; margin-top: 10px; font-size: 16px; }
+.policy-grid label { font-size: 14px; font-weight: 500; color: var(--muted); }
+.admin-panel .form-fields > button { justify-self: start; min-width: 144px; margin-top: 6px; }
+.admin-panel .form-fields > label:has(input[type="checkbox"]) { justify-content: space-between; min-height: 48px; }
+#admin-security > .muted, #scheduler-status { margin-top: 8px; }
+#admin-platform .policy-grid { margin-block: 10px; }
+#admin-dialog-body > form + button { width: 100%; }
+@media (max-width: 930px) {
+  #admin { display: block; }
+  #admin .admin-nav { display: flex; position: static; }
+  #admin .admin-nav button::before { display: none; }
+}
+@media (max-width: 700px) {
+  .metrics { grid-template-columns: 1fr 1fr; }
+  .metric { padding: 12px; }
+  #admin .admin-nav { display: grid; grid-template-columns: repeat(6,1fr); gap: 4px; }
+  #admin .admin-nav button { grid-column: span 2; padding: 4px; text-align: center; background: #e6ede8; }
+  #admin .admin-nav button:nth-child(n+4) { grid-column: span 3; }
+  #admin > .section-heading { margin-bottom: 12px; }
+  #admin .history-row:has(.capacity) { align-items: start; flex-wrap: wrap; }
+  #admin .history-row:has(.capacity) .history-row-body { flex: 1 0 100%; }
+  .capacity { gap: 10px; margin-block: 8px; }
+  .admin-panel .form-fields > button { width: 100%; }
+  .policy-grid { gap: 12px; }
+  #workspace-nav { justify-content: space-between; }
+  #workspace-nav > a, .workspace-menu > summary { padding-inline: 5px; }
+}
+@media (max-width: 370px) {
+  .policy-grid { grid-template-columns: 1fr; }
+  .metric, #admin .schedule-module { padding: 10px; }
+  .admin-panel { padding: 12px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  button, nav a, input { transition: none; }
 }

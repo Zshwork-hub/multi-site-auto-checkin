@@ -107,7 +107,7 @@ def register(form: RegistrationForm, request: Request, response: Response, users
             raise guard.Limited("当前网络注册暂时受限，请稍后再试")
         flooded = not guard.hit(db, "signup-attempts", 60, 60)
         if flooded:
-            guard.pause(db, "一分钟注册请求超过 60 次")
+            guard.pause(db, "一分钟注册请求超过 60 次", registration_only=True)
     if flooded:
         raise guard.Limited("注册保护已开启，请稍后再试")
     try:
@@ -123,6 +123,24 @@ def register(form: RegistrationForm, request: Request, response: Response, users
             guard.hit(db, "failures", 1000000)
         raise HTTPException(400, str(exc)) from exc
     return set_session(request, response, user, token)
+
+
+class ProfileForm(BaseModel, extra="forbid"):
+    current_password: SecretStr = Field(max_length=128)
+    username: str | None = Field(default=None, max_length=40)
+    new_password: SecretStr | None = Field(default=None, max_length=64)
+
+
+@router.put("/api/auth/profile", dependencies=[Depends(limit_auth)])
+def update_profile(form: ProfileForm, response: Response, user: User = Depends(current_user),
+                   users: UserStore = Depends(user_store)):
+    try:
+        users.update_profile(user, form.current_password.get_secret_value(), form.username,
+                             form.new_password.get_secret_value() if form.new_password is not None else None)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    response.delete_cookie(COOKIE_NAME)
+    return {"status": "ok"}
 
 
 @router.get("/api/auth/me")
