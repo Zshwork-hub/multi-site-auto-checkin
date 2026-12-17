@@ -21,10 +21,11 @@ const groupFields = {
     "maintenance", "维护模式（暂停普通用户访问和定时任务）"]
 };
 
-function confirmLeavingSettings() {
-  const dirty = document.querySelectorAll("#admin-platform form[data-dirty]");
+function confirmLeavingSettings(root = document) {
+  if (root.querySelector("form[data-saving]")) return false;
+  const dirty = root.querySelectorAll("form[data-dirty]");
   if (!dirty.length) return true;
-  if (!window.confirm("平台设置尚未保存，确认放弃修改？")) return false;
+  if (!window.confirm("有修改尚未保存。确认放弃修改？")) return false;
   for (const form of dirty) form.restore();
   return true;
 }
@@ -32,10 +33,10 @@ function confirmLeavingSettings() {
 function renderPlatformForms(data) {
   const root = byId("admin-platform");
   const { policy } = data;
-  const selected = location.hash === "#admin-security" ? "security" : "registration";
-  root.replaceChildren(node("h2", "平台设置"));
+  const selected = location.hash === "#admin-security" ? "security" : "";
+  const choices = [];
   for (const [key, [title, entries, flag, label]] of Object.entries(groupFields)) {
-    const fields = numberFields(entries, policy);
+    const fields = numberFields(entries, policy, { users:data.users, daily:data.today });
     const controls = [fields.group];
     const toggle = node("input");
     if (flag) {
@@ -54,20 +55,16 @@ function renderPlatformForms(data) {
       renderOverview(data);
       notice(feedback, "已保存");
     });
-    form.restore = () => {
+    watchChanges(form, () => Object.entries(read()).some(([k,v]) => policy[k] !== v), () => {
       if (flag) toggle.checked = policy[flag];
-      Object.keys(entries).forEach((id, i) => { fields.group.querySelectorAll("input")[i].value = policy[id]; });
-      delete form.dataset.dirty;
-    };
-    form.addEventListener("input", () => {
-      if (Object.entries(read()).some(([k,v]) => policy[k] !== v)) form.dataset.dirty = "true";
-      else delete form.dataset.dirty;
-      notice(form.querySelector(".notice"), "");
+      fields.reset();
     });
-    const section = fold(title, [form], key === selected);
-    section.id = "policy-" + key;
-    root.append(section);
+    choices.push({
+      key, title, meta: {registration:"注册开关与用户上限",security:"注册频率与验证码",cooldown:"签到与角色刷新",resources:"队列与维护模式"}[key],
+      show(panel) { panel.append(form); }
+    });
   }
+  renderPanes(root, "平台设置", choices, null, selected);
 }
 
 async function savePolicySection(data, key, changes) {
@@ -126,6 +123,7 @@ async function refreshVisible(force = false) {
   if (!platformUser || document.hidden || refreshing || running || pending.size ||
       document.querySelector("dialog[open]") || byId("workspace").hidden ||
       (byId("today").hidden && byId("accounts").hidden)) return;
+  if (!force && document.querySelector(".panes :active, .toolbar select:focus")) return;
   const request = workspaceRequest;
   const busy = Object.values(scheduledToday).some(s => s.status === "running") || todayRuns.some(r => r.status === "running");
   const midnight = loadedDay !== beijingDay();
@@ -175,17 +173,26 @@ function logViewer(path, kind, failed = false) {
   let offset = 0, generation = 0;
   const more = button("加载更多", () => load(true));
   more.hidden = true;
-  async function load(append = false) {
+  async function load(append = false, preserve = false) {
     const current = ++generation;
-    if (!append) { offset = 0; list.replaceChildren(); }
+    const size = preserve ? Math.max(20,offset) : 20;
+    const start = append ? offset : 0;
+    if (!append && !preserve) { list.replaceChildren(); offset = 0; more.hidden = true; }
     more.disabled = true;
-    notice(status, "正在读取…");
+    list.setAttribute("aria-busy","true");
+    notice(status, "");
     try {
-      const rows = await api(path + (path.includes("?") ? "&" : "?") + "offset=" + offset + "&failed=" + filter.checked);
-      if (current !== generation || !platformUser) return;
-      notice(status, "");
-      if (!rows.length && !offset) list.append(empty(filter.checked ? "最近 7 天没有失败通知" : "最近 7 天暂无记录"));
-      for (const r of rows.slice(0,20)) {
+      const rows = [];
+      let hasMore = false;
+      do {
+        const page = await api(path + (path.includes("?") ? "&" : "?") + "offset=" + (start + rows.length) + "&failed=" + filter.checked);
+        if (current !== generation || !platformUser) return;
+        rows.push(...page.slice(0,20));
+        hasMore = page.length > 20;
+      } while (rows.length < size && hasMore);
+      if (!append) list.replaceChildren();
+      if (!rows.length && !start) list.append(empty(filter.checked ? "最近 7 天没有失败通知" : "最近 7 天暂无记录"));
+      for (const r of rows) {
         if (kind === "audit") {
           list.append(adminRow(r.action, [r.target, r.username, stamp(r.created * 1000)].filter(Boolean).join(" · ")));
         } else {
@@ -196,17 +203,25 @@ function logViewer(path, kind, failed = false) {
           list.append(row);
         }
       }
-      offset += Math.min(rows.length,20);
-      more.hidden = rows.length <= 20;
+      offset = start + rows.length;
+      more.hidden = !hasMore;
     } catch (error) {
       if (current === generation) { notice(status, error.message, true); more.hidden = true; }
-    } finally { if (current === generation) more.disabled = false; }
+    } finally {
+      if (current === generation) {
+        more.disabled = false;
+        list.setAttribute("aria-busy","false");
+      }
+    }
   }
   if (kind !== "audit") {
     const note = node("p","最近 7 天 · 已提交表示推送服务已接收，送达请以微信为准。","muted");
-    root.append(note, settingField("仅看失败 ", filter));
+    const label = node("label");
+    label.append(filter, "仅看失败");
+    root.append(note, label);
     filter.onchange = () => load();
   }
+  root.refresh = () => load(false,true);
   root.append(status, list, more);
   void load();
   return root;
@@ -216,7 +231,11 @@ function useHistory(push) {
   byId("push-log").hidden = !push;
   byId("checkin-log").hidden = push;
   for (const [i,btn] of [...byId("history-switch").children].entries()) btn.setAttribute("aria-pressed", String(i === Number(push)));
-  if (push) byId("push-log").replaceChildren(logViewer("/api/personal/notifications", "personal"));
+  if (push) {
+    const root = byId("push-log");
+    if (root.firstElementChild) void root.firstElementChild.refresh();
+    else root.append(logViewer("/api/personal/notifications", "personal"));
+  }
 }
 let userScope = "all";
 function bindWorkspaceControls() {
@@ -231,6 +250,7 @@ function bindWorkspaceControls() {
 function auditFold(title, path, kind) {
   const area = node("div");
   const details = fold(title, [area]);
+  details.dataset.fold = kind;
   details.addEventListener("toggle", () => {
     if (details.open && !area.childElementCount) area.append(logViewer(path, kind));
   });
@@ -246,10 +266,11 @@ function problemGroups(issues, root) {
       const action = kind === "notification" ? button("查看通知", () =>
         adminDialog("通知提交失败", logViewer("/api/admin/notifications?owner=" + encodeURIComponent(issue.user_id), "admin", true)))
         : button("查看用户", () => inspectPlatformUser(issue.user_id, issue.credential_id));
-      return adminRow([issue.username, issue.binding].filter(Boolean).join(" · "),
+      return adminRow(["用户 " + issue.username, issue.binding && "账号 " + issue.binding].filter(Boolean).join(" · "),
         [taskLabel(issue.task_id), kind === "notification" ? "提交失败" : statusLabels[issue.status]].filter(Boolean).join(" · "), action);
     });
     const group = fold(label + " · " + matches.length, rows, matches.length < 3);
+    group.dataset.issue = kind;
     group.classList.add("issue-group");
     root.append(group);
   }
@@ -285,8 +306,8 @@ async function showWelcome() {
   });
   const first = button("绑定账号", () => { location.hash = "#accounts"; });
   const second = button("检查定时设置", () => {
-    const control = document.querySelector("#today-tasks .task-actions");
-    if (control) { control.open = true; control.querySelector("summary").focus(); }
+    const state = paneState("today-tasks");
+    if (state.select && state.key) state.select(state.key, true);
     else location.hash = "#accounts";
   });
   const third = button("配置通知", showNotificationSettings);

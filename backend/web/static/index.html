@@ -4,9 +4,12 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
   <title>个人签到台</title>
-  <link rel="stylesheet" href="/assets/styles.css?v=10">
-  <script src="/assets/workspace.js?v=10" defer></script>
-  <script src="/assets/app.js?v=10" defer></script>
+  <link rel="stylesheet" href="/assets/styles.css?v=11">
+  <link rel="stylesheet" href="/assets/controls.css?v=11">
+  <script src="/assets/panes.js?v=11" defer></script>
+  <script src="/assets/forms.js?v=11" defer></script>
+  <script src="/assets/workspace.js?v=11" defer></script>
+  <script src="/assets/app.js?v=11" defer></script>
 </head>
 <body>
   <header id="workspace-header" class="masthead">
@@ -15,8 +18,8 @@
       <nav id="workspace-nav" aria-label="页面导航" hidden>
         <a href="#today" id="today-link" hidden>今日</a>
         <a href="#accounts">账号</a>
-        <a href="#history">运行记录</a>
-        <a href="#admin" id="admin-link" hidden>管理台</a>
+        <a href="#history" aria-label="运行记录"><span class="wide-word">运行</span>记录</a>
+        <a href="#admin" id="admin-link" aria-label="管理台" hidden>管理<span class="wide-word">台</span></a>
         <details id="workspace-menu" class="workspace-menu">
           <summary>更多</summary>
           <div class="workspace-menu-items">
@@ -35,7 +38,7 @@
       <h1 id="auth-title">登录签到台</h1>
       <form id="platform-login">
         <label id="platform-name-label" for="platform-name">用户名</label>
-        <input id="platform-name" autocomplete="username" required maxlength="40">
+        <input id="platform-name" autocapitalize="off" spellcheck="false" autocomplete="username" required maxlength="40">
         <label for="platform-password">密码</label>
         <input id="platform-password" type="password" autocomplete="current-password" required maxlength="128">
         <p id="password-hint" class="muted" hidden>请使用至少 12 个字符。</p>
@@ -47,7 +50,7 @@
           </div>
           <input id="captcha-answer" autocomplete="off" placeholder="输入图中字符，不分大小写" maxlength="5">
         </div>
-        <p id="auth-status" class="notice" role="status"></p>
+        <p id="auth-status" class="notice fixed-hint" role="status"></p>
         <div class="actions">
           <button id="auth-submit" type="submit" class="primary">登录</button>
           <button id="auth-switch" type="button">立即注册</button>
@@ -63,7 +66,7 @@
         <div class="actions"><span id="today-date" class="muted">北京时间</span>
           <button type="button" id="refresh-today">刷新</button></div>
       </div>
-      <p id="today-updated" class="muted"></p>
+      <div class="day-meta"><p id="today-summary"></p><p id="today-updated" class="muted"></p></div>
       <p id="today-status" class="notice" role="status"></p>
       <aside id="welcome" class="panel" hidden></aside>
       <div id="today-tasks"></div>
@@ -108,7 +111,7 @@
         <label><input id="history-failed" type="checkbox"> 仅看失败</label>
       </div>
       <p id="history-status" class="notice" role="status"></p>
-      <div id="run-list" class="panel" aria-live="polite" aria-busy="true"></div>
+      <div id="run-list" aria-busy="true"></div>
       <button id="history-more" type="button" hidden>加载更多</button>
       <details id="personal-schedule-issues" class="binding-details" hidden>
         <summary>定时与通知异常</summary>
@@ -146,7 +149,7 @@
             <button type="button" data-scope="paused" aria-pressed="false">已暂停</button>
           </div>
           <p id="user-count" class="muted" role="status"></p>
-          <div id="admin-users" aria-live="polite"></div>
+          <div id="admin-users"></div>
       </section>
       <section id="admin-operations" class="panel admin-panel" hidden></section>
       <section id="admin-platform" class="panel admin-panel" hidden></section>
@@ -198,8 +201,9 @@
         </div>
       </div>
       <div id="mihoyo-code-field" hidden>
-        <label for="mihoyo-code">短信验证码</label>
-        <input id="mihoyo-code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="[0-9]{6}" required disabled>
+        <label for="mihoyo-code">短信验证码（6 位）</label>
+        <input id="mihoyo-code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="[0-9]{6}" aria-describedby="code-hint" required disabled>
+        <p id="code-hint" class="field-hint" role="status"></p>
         <button id="verify-mihoyo-code" class="primary" type="submit">验证并绑定</button>
       </div>
     </form>
@@ -226,7 +230,7 @@
       <button id="save-password" class="primary" type="submit">保存登录</button>
     </form>
     </div>
-    <p id="login-status" class="notice dialog-status" role="status"></p>
+    <p id="login-status" class="notice dialog-status fixed-hint" role="status"></p>
   </dialog>
 
   <dialog id="run-dialog" aria-labelledby="run-title">
