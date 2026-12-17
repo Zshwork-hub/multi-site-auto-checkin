@@ -9,7 +9,7 @@ const qrUrl = id => `${moduleUrl(id)}/qr`;
 const dateFormat = new Intl.DateTimeFormat("zh-CN", {
   timeZone: "Asia/Shanghai", dateStyle: "short", timeStyle: "medium", hourCycle: "h23",
 });
-const statusLabels = { success: "成功", failed: "失败", skipped: "跳过", running: "运行中", interrupted: "运行中断", missed: "错过定时", partial: "部分完成" };
+const statusLabels = { pending: "待执行", paused: "已暂停", success: "成功", failed: "失败", skipped: "跳过", running: "运行中", interrupted: "运行中断", missed: "错过定时", partial: "部分完成" };
 const adminViews = [...document.querySelectorAll("[data-admin-view]")];
 const accounts = byId("account-list");
 const history = byId("run-list");
@@ -84,18 +84,6 @@ function stateLabel(status) {
   return node("span", statusLabels[status] || "未知", `status ${status}`);
 }
 
-function latestTargetRuns(runs) {
-  const latestByBinding = new Map();
-  for (const row of runs) {
-    const key = row.credential_id || row.account_id || row.run_id;
-    if (!latestByBinding.has(key)) latestByBinding.set(key, []);
-    const batch = latestByBinding.get(key);
-    if (!batch.length || (batch[0].batch_id === row.batch_id &&
-        (row.batch_id || !batch.some(item => item.account_id === row.account_id)))) batch.push(row);
-  }
-  return [...latestByBinding.values()].flat();
-}
-
 function chooseTasks(preferred) {
   const tasks = activeModule()?.tasks || [];
   const picker = byId("task-select");
@@ -128,37 +116,33 @@ async function loadCatalog() {
   renderToday();
 }
 
+let todayReady = false;
+let workspaceRequest = 0;
+
 function renderToday() {
-  if (!platformUser) return;
+  if (!platformUser || !todayReady) return;
   const now = new Date();
   byId("today-date").textContent = new Intl.DateTimeFormat("zh-CN", {timeZone:"Asia/Shanghai",month:"long",day:"numeric",weekday:"short"}).format(now);
   const board = byId("today-tasks");
+  const expanded = new Set([...board.querySelectorAll("details[open]")].map(d => d.dataset.task));
   board.replaceChildren();
   for (const module of catalog) {
     const bindings = credentials.filter(binding => binding.module_id === module.module_id);
     const enabledBindings = new Set(bindings.filter(binding => binding.enabled).map(binding => binding.credential_id));
     for (const task of module.tasks) {
       if (!bindings.length) continue;
-      const runs = todayRuns.filter(row => row.task_id === task.task_id &&
-        (!row.credential_id || enabledBindings.has(row.credential_id)));
+      const {states, issues, completed, status, rows: latest} = taskResult(task, bindings);
       const schedule = scheduledToday[task.task_id];
-      const latest = latestTargetRuns(runs);
-      const issues = latest.filter(row => ["failed", "interrupted"].includes(row.status));
-      const completed = [...enabledBindings].filter(id => {
-        const rows = latest.filter(row => row.credential_id === id);
-        const roles = profiles.filter(role => role.credential_id === id);
-        return roles.length && rows.every(row => row.status === "success") &&
-          roles.every(role => rows.some(row => row.account_id === role.account_id));
-      }).length;
       const paused = !enabledBindings.size || !task.scheduled || !task.enabled || module.audience === "paused";
-      const status = schedule?.status === "running" || latest.some(row => row.status === "running") ? "running"
-        : issues.length ? (completed || latest.some(row => row.status === "success") ? "partial" : issues[0].status)
-          : completed === enabledBindings.size && completed > 0 ? "success"
-            : completed > 0 ? "partial" : latest.length ? "skipped" : "";
       const plan = schedule ? `${beijingClock.format(new Date(schedule.planned_at))} 定时 · ${statusLabels[schedule.status] || "待执行"}`
         : paused ? "定时已暂停" : !schedulerEnabled ? "定时服务未启动"
           : beijingClock.format(now) >= task.time ? `${task.time} 定时 · 尚未执行` : `${task.time} 定时 · 待执行`;
-      const detail = [`已完成 ${completed}/${enabledBindings.size} 个账号`, plan,
+      const roleCount = states.reduce((n, s) => n + s.roles.length, 0);
+      const roleDone = states.reduce((n, s) => n + s.done, 0);
+      const roleProgress = task.supports_makeup && roleCount > 0 && states.every(s => s.roles.length);
+      const progressText = roleProgress ? `已完成 ${roleDone}/${roleCount} 个角色` :
+        enabledBindings.size ? `已完成 ${completed}/${enabledBindings.size} 个账号` : "账号已暂停";
+      const detail = [progressText, plan,
         schedule?.notification_status === "failed" ? "微信通知发送失败" : ""].filter(Boolean).join(" · ");
       const actions = node("div", "", "actions");
       if (completed < enabledBindings.size && !issues.length) {
@@ -180,14 +164,21 @@ function renderToday() {
       const row = adminRow(task.name, detail, actions, status);
       if (enabledBindings.size) {
         const progress = node("progress");
-        progress.max = enabledBindings.size;
-        progress.value = completed;
-        progress.setAttribute("aria-label", task.name + "完成账号数");
+        progress.max = roleProgress ? roleCount : enabledBindings.size;
+        progress.value = roleProgress ? roleDone : completed;
+        progress.setAttribute("aria-label", task.name + (roleProgress ? "完成角色数" : "完成账号数"));
         row.firstElementChild.append(progress);
       }
       const feedback = node("p", taskMessages.get(task.task_id) || "", "notice error");
       feedback.setAttribute("role", "status");
       row.firstElementChild.append(feedback);
+      if (task.supports_makeup && task.enabled && module.audience !== "paused" && status !== "running" &&
+          states.some(s => s.eligible > 0 && (s.done || s.failed.length || schedule))) {
+        actions.prepend(button("补签待处理角色", () => runMakeup(task, feedback), running || pending.size > 0));
+      }
+      const gaps = states.filter(s => s.missing.length && s.done && !s.failed.length);
+      if (gaps.length) row.firstElementChild.append(node("p", gaps.map(s =>
+        s.binding.name + " · " + s.missing.length + " 个角色待签到").join("；"), "muted"));
       if (issues.length) {
         const list = node("ul", "", "today-issues");
         for (const issue of issues.slice(0, 3)) {
@@ -199,6 +190,8 @@ function renderToday() {
       }
       if (module.audience !== "paused") {
         const controls = node("details", "", "task-actions");
+        controls.dataset.task = task.task_id;
+        controls.open = expanded.has(task.task_id);
         const note = !schedulerEnabled ? "定时服务未启动，请联系管理员启动服务。"
           : !task.scheduled ? "管理员已暂停该计划。" : !enabledBindings.size ? "请先在账号设置中启用账号。" : "";
         const toggle = button(task.enabled ? "暂停我的任务" : "启用我的任务", async () => {
@@ -224,8 +217,10 @@ function renderToday() {
     }
   }
   if (!board.children.length) {
-    const intro = empty("尚未绑定账号", "绑定后可以在这里查看定时计划和签到结果。");
-    intro.append(button("去绑定账号", () => { location.hash = "#accounts"; }));
+    const intro = credentials.length
+      ? empty("暂无可用任务", "请在账号页检查可用模块。")
+      : empty("尚未绑定账号", "绑定后可以在这里查看定时计划和签到结果。");
+    intro.append(button(credentials.length ? "查看账号" : "去绑定账号", () => { location.hash = "#accounts"; }));
     board.append(intro);
   }
 }
@@ -291,14 +286,15 @@ function renderAccounts(revealRolesFor) {
     const identity = node("div");
     identity.append(node("h3", credential.name));
     const reason = roleMessages.get(id);
-    const latest = latestTargetRuns(todayRuns.filter(row => row.credential_id === id && row.task_id === task?.task_id));
-    const failure = latest.find(row => ["failed", "interrupted"].includes(row.status));
+    const result = bindingResult(credential, roles,
+      todayRuns.filter(row => row.credential_id === id && row.task_id === task?.task_id));
+    const failure = result.failed[0];
     const recovering = reason?.error || Boolean(failure);
     const querying = pending.has(id);
     const accountState = !credential.enabled ? "已暂停" : querying ? "正在查询角色"
-      : reason?.error ? "待处理" : failure ? "今日有异常" : latest.some(row => row.status === "running") ? "正在执行"
-      : latest.length ? (latest.every(row => row.status === "success") ? "今日已处理" : "待确认")
-      : platformUser ? "今日未执行" : "";
+      : reason?.error ? "待处理" : !platformUser ? "" : !todayReady ? "正在更新"
+      : result.status === "partial" ? "已完成 " + result.done + "/" + roles.length + (failure ? " · 有异常" : " 个角色")
+      : failure ? "今日有异常" : result.status === "success" ? "今日已完成" : statusLabels[result.status];
     const stateClass = credential.enabled && querying ? "running" : credential.enabled && recovering ? "failed" : "";
     if (accountState) heading.append(node("span", accountState, `status ${stateClass}`));
     heading.prepend(identity);
@@ -327,7 +323,7 @@ function renderAccounts(revealRolesFor) {
       const messageIsError = reason ? reason.error : Boolean(failure);
       card.append(node("p", message, `account-feedback ${messageIsError ? "error" : ""}`));
     }
-    if (roles.length && unit !== "账号") {
+    if (roles.length > 0 && unit !== "账号") {
       const details = node("details");
       details.dataset.rolesFor = id;
       details.open = openRoleLists.has(id) || id === revealRolesFor;
@@ -341,6 +337,10 @@ function renderAccounts(revealRolesFor) {
         if (regionName || region) location.append(document.createTextNode(`${regionName || region} · `));
         location.append(node("span", `UID ${role.external_uid}`, "uid"));
         row.append(location);
+        if (todayReady && task && credential.enabled) {
+          const state = result.byRole.get(role.account_id);
+          row.append(node("span", state ? statusLabels[state.status] : "待签到", "status " + (state?.status || "pending")));
+        }
         list.append(row);
       }
       details.append(list);
@@ -494,11 +494,18 @@ async function showRun(runId, userId) {
   }
 }
 
-async function loadToday() {
+async function loadToday(request = workspaceRequest) {
   if (!platformUser) return;
   const [runs, scheduled] = await Promise.all([api("/api/runs?today=true"), api("/api/personal/scheduled-today")]);
+  if (request !== workspaceRequest || !platformUser) return;
   todayRuns = runs;
   scheduledToday = scheduled;
+  todayReady = true;
+  loadedDay = beijingDay();
+  lastUpdate = Date.now();
+  byId("today-updated").textContent = "上次更新 " + beijingClock.format(new Date(lastUpdate)) + " · 北京时间";
+  if (!byId("today").hidden) void showWelcome();
+  notice(byId("today-status"), "");
   renderToday();
   renderAccounts();
 }
@@ -853,6 +860,7 @@ window.addEventListener("message", (event) => {
 byId("add-account").addEventListener("click", () => openLogin());
 byId("run-all").addEventListener("click", () => runCheckin());
 byId("refresh-history").addEventListener("click", () => {
+  if (!byId("push-log").hidden) return useHistory(true);
   void loadHistory();
   void loadScheduleIssues().catch(error => notice(byId("history-status"), error.message, true));
 });
@@ -931,9 +939,11 @@ window.addEventListener("pageshow", event => {
   if (event.persisted && platformRequiresLogin) expireSession("changed");
 });
 document.addEventListener("visibilitychange", () => {
-  if (!document.hidden) void verifySession();
+  if (!document.hidden) void verifySession().then(() => refreshVisible(true));
 });
 window.setInterval(verifySession, 60000);
+window.setInterval(() => void refreshVisible(), 10000);
+byId("refresh-today").onclick = () => refreshVisible(true);
 let registration = false;
 let resetCode = "";
 let captchaId = "";
@@ -1007,8 +1017,11 @@ function acceptAuthLink() {
 
 async function showWorkspace() {
   if (platformRequiresLogin && !platformUser) return;
+  const request = ++workspaceRequest;
   const admin = platformUser?.role === "admin";
-  const panel = adminViews.find(view => "#" + view.dataset.adminView === location.hash)?.dataset.adminView;
+  const legacySecurity = location.hash === "#admin-security";
+  const panel = legacySecurity ? "admin-platform"
+    : adminViews.find(view => "#" + view.dataset.adminView === location.hash)?.dataset.adminView;
   const viewingAdmin = admin && (location.hash === "#admin" || Boolean(panel));
   byId("platform-auth").hidden = true;
   byId("workspace").hidden = viewingAdmin;
@@ -1016,6 +1029,8 @@ async function showWorkspace() {
   byId("today-link").hidden = !platformUser;
   byId("sign-out").hidden = !platformUser;
   byId("profile-settings").hidden = !platformUser;
+  byId("history-switch").hidden = !platformUser;
+  if (location.hash === "#history") useHistory(false);
   byId("notification-settings").hidden = !platformUser;
   byId("admin-link").hidden = !admin;
   byId("admin").hidden = !viewingAdmin;
@@ -1024,6 +1039,11 @@ async function showWorkspace() {
     ? location.hash : platformUser ? "#today" : "#accounts";
   for (const id of ["today", "accounts", "history"]) byId(id).hidden = currentPage !== `#${id}`;
   byId("workspace-menu").open = false;
+  if (currentPage === "#today") {
+    todayReady = false;
+    byId("today-tasks").replaceChildren();
+    notice(byId("today-status"), "正在加载今日签到…");
+  }
   window.scrollTo(0, 0);
   for (const link of byId("workspace-nav").querySelectorAll("a")) {
     if (link.hash === currentPage) link.setAttribute("aria-current", "location");
@@ -1031,14 +1051,17 @@ async function showWorkspace() {
   }
   try {
     await loadCatalog();
+    if (request !== workspaceRequest) return;
     if (viewingAdmin) {
       await refreshAdmin();
     } else {
       await loadAccounts();
+      if (request !== workspaceRequest) return;
       if (currentPage === "#history") await Promise.all([loadHistory(), loadScheduleIssues()]);
-      else await loadToday();
+      else await loadToday(request);
     }
   } catch (error) {
+    if (request !== workspaceRequest) return;
     const statusId = viewingAdmin ? "admin-status" : currentPage === "#today" ? "today-status"
       : currentPage === "#history" ? "history-status" : "account-status";
     notice(byId(statusId), error.message, true);
@@ -1077,6 +1100,7 @@ async function initializePlatform() {
 }
 
 function adminDialog(title, ...content) {
+  byId("admin-dialog").classList.remove("user-drawer");
   byId("admin-dialog-title").textContent = title;
   byId("admin-dialog-body").replaceChildren(...content);
   byId("admin-dialog-body").scrollTop = 0;
@@ -1096,36 +1120,50 @@ function adminRow(title, detail, action, status) {
   return entry;
 }
 
-async function inspectPlatformUser(id) {
+async function inspectPlatformUser(id, focusBinding = "") {
   try {
     const data = await api(`/api/admin/users/${encodeURIComponent(id)}`);
     const taskName = taskId => catalog.flatMap(module => module.tasks).find(task => task.task_id === taskId)?.name || taskId;
     const runRow = run => adminRow(taskName(run.task_id),
       [dateFormat.format(new Date(run.started_at)), ["failed", "interrupted"].includes(run.status) ? run.summary : ""].filter(Boolean).join(" · "),
       button("详情", () => showRun(run.run_id, id)), run.status);
-    const bindings = data.bindings.map(binding => {
-      const roles = data.accounts.filter(account => account.credential_id === binding.credential_id);
-      const runs = data.runs_by_binding[binding.credential_id] || [];
-      const latest = runs[0];
-      const currentBatch = latest?.batch_id ? runs.filter(run => run.batch_id === latest.batch_id) : runs;
-      const failure = currentBatch.find(run => ["failed", "interrupted"].includes(run.status));
-      const status = failure || latest;
-      const details = node("details", "", "binding-details");
-      const label = [binding.name, binding.enabled ? "已启用" : "已暂停", `${roles.length} 个角色`,
-        status ? statusLabels[status.status] : "暂无运行"].join(" · ");
-      details.append(node("summary", label));
-      if (failure) details.append(node("p", failure.summary, "history-error"));
-      for (const role of roles) {
-        details.append(node("p", [role.metadata.game_name, role.name, role.metadata.region_name, role.external_uid]
-          .filter(Boolean).join(" · "), "muted"));
+    const grouped = new Map();
+    for (const binding of data.bindings) {
+      if (!grouped.has(binding.module_id)) grouped.set(binding.module_id, []);
+      grouped.get(binding.module_id).push(binding);
+    }
+    const bindings = [];
+    for (const [moduleId, group] of grouped) {
+      const title = catalog.find(m => m.module_id === moduleId)?.display_name || moduleId;
+      bindings.push(node("h3", title + " · " + group.length + " 个账号", "binding-group"));
+      for (const binding of group) {
+        const roles = data.accounts.filter(account => account.credential_id === binding.credential_id);
+        const runs = data.runs_by_binding[binding.credential_id] || [];
+        const latest = runs[0];
+        const currentBatch = latest?.batch_id ? runs.filter(run => run.batch_id === latest.batch_id) : runs;
+        const failure = currentBatch.find(run => ["failed", "interrupted"].includes(run.status));
+        const status = failure || latest;
+        const details = node("details", "", "binding-details");
+        const label = [binding.name, binding.enabled ? "已启用" : "已暂停", `${roles.length} 个角色`,
+          status ? statusLabels[status.status] : "暂无运行"].join(" · ");
+        details.append(node("summary", label));
+        if (failure) details.append(node("p", failure.summary, "history-error"));
+        for (const role of roles) {
+          details.append(node("p", [role.metadata.game_name, role.name, role.metadata.region_name, role.external_uid]
+            .filter(Boolean).join(" · "), "muted"));
+        }
+        details.append(...runs.map(runRow));
+        details.open = binding.credential_id === focusBinding;
+        bindings.push(details);
       }
-      details.append(...runs.map(runRow));
-      return details;
-    });
+    }
     const diagnostics = node("details", "", "binding-details");
     diagnostics.append(node("summary", "定时与通知异常"));
     if (!data.schedule_issues.length) diagnostics.append(node("p", "最近 7 天无定时或通知异常。", "muted"));
     diagnostics.append(...data.schedule_issues.map(scheduleIssueRow));
+    const notifications = fold("最近通知", (data.notifications || []).length
+      ? data.notifications.map(r => adminRow(taskLabel(r.task_id), stamp(r.updated * 1000) + " · " + deliveryLabels[r.state]))
+      : [node("p", "最近 7 天暂无定时通知。", "muted")]);
     const unboundRuns = data.runs.filter(run => !data.bindings.some(binding => binding.credential_id === run.credential_id));
     const olderDetails = node("details", "", "binding-details");
     if (unboundRuns.length) olderDetails.append(node("summary", "其他运行记录"), ...unboundRuns.map(runRow));
@@ -1168,11 +1206,13 @@ async function inspectPlatformUser(id) {
     actions.append(reset, access);
     const adminActions = node("details", "", "binding-details");
     adminActions.append(node("summary", "访问与密码"), actions);
-    adminDialog(data.user.username, node("p", data.user.id + " · " + (data.user.enabled ? "可访问" : "已暂停"), "muted"),
+    adminDialog(data.user.username, node("p", data.user.enabled ? "可访问" : "已暂停", "muted"),
       node("p", ["注册", data.user.registered_at ? dateFormat.format(new Date(data.user.registered_at * 1000)) : "无历史时间",
         " · 最近登录", data.user.last_login ? dateFormat.format(new Date(data.user.last_login * 1000)) : "暂无记录"].join(" "), "muted"),
-      ...(bindings.length ? bindings : [node("p", "暂无绑定账号", "muted")]), diagnostics,
+      ...(bindings.length ? bindings : [node("p", "暂无绑定账号", "muted")]), diagnostics, notifications,
       ...(unboundRuns.length ? [olderDetails] : []), ...(data.user.role === "user" ? [adminActions] : []));
+    byId("admin-dialog").classList.add("user-drawer");
+    if (focusBinding) byId("admin-dialog-body").querySelector(".binding-details[open]")?.scrollIntoView({block:"nearest"});
   } catch (error) {
     notice(byId("admin-status"), error.message, true);
   }
@@ -1186,13 +1226,17 @@ async function refreshUsers() {
   count.textContent = "正在查找…";
   try {
     const query = encodeURIComponent(byId("user-query").value.trim());
-    const users = await api("/api/admin/users?q=" + query);
+    const allUsers = await api("/api/admin/users?q=" + query);
+    const affected = new Set((protection?.issues || []).map(issue => issue.user_id));
+    const users = allUsers.filter(user => userScope === "issues" ? affected.has(user.id)
+      : userScope === "paused" ? !user.enabled : true);
     if (seq !== userRequest) return;
     count.textContent = users.length ? "共 " + users.length + " 位用户" : "没有匹配的用户，请换个关键词。";
     list.replaceChildren(...users.map(user => {
       const last = user.last_login ? dateFormat.format(new Date(user.last_login * 1000)) : "暂无记录";
       const row = adminRow(user.username, user.binding_count + " 个绑定 · 最近登录 " + last,
         button("查看资料", () => inspectPlatformUser(user.id)));
+      if (affected.has(user.id)) row.querySelector(".history-label").append(node("span", "有异常", "status failed"));
       if (user.role === "admin" || !user.enabled) row.querySelector(".history-label").append(
         node("span", user.enabled ? "管理员" : "已暂停", "status"));
       return row;
@@ -1207,7 +1251,8 @@ async function refreshAdmin() {
   refresh.disabled = true;
   refresh.textContent = "刷新中…";
   try {
-    const limits = await api("/api/admin/protection");
+    const [limits, mode] = await Promise.all([api("/api/admin/protection"), api("/api/platform")]);
+    schedulerEnabled = mode.scheduler_enabled;
     protection = limits;
     renderProtection(limits);
     renderSchedules();
@@ -1217,7 +1262,7 @@ async function refreshAdmin() {
     notice(byId("admin-status"), error.message, true);
   } finally {
     refresh.disabled = false;
-    refresh.textContent = "刷新概览";
+    refresh.textContent = "刷新";
   }
 }
 
@@ -1252,13 +1297,21 @@ function settingField(label, control) {
 }
 
 function selectAdminView(panelId, load = true) {
-  byId("refresh-admin").hidden = panelId !== "admin-overview";
+  byId("refresh-admin").hidden = !["admin-overview", "admin-operations"].includes(panelId);
   notice(byId("admin-status"), "");
   if (load && panelId === "admin-users-panel") void refreshUsers();
   for (const view of adminViews) {
     const selected = view.dataset.adminView === panelId;
     view.setAttribute("aria-pressed", String(selected));
     byId(view.dataset.adminView).hidden = !selected;
+    if (selected) {
+      const bar = view.parentElement;
+      const bounds = bar.getBoundingClientRect();
+      const item = view.getBoundingClientRect();
+      if (item.left < bounds.left || item.right > bounds.right) {
+        bar.scrollLeft += item.left - bounds.left - (bar.clientWidth - item.width) / 2;
+      }
+    }
   }
 }
 
@@ -1273,12 +1326,14 @@ function renderSchedules() {
     const group = node("div", "", "schedule-group");
     const info = protection.modules.find(m => m.id === module.module_id);
     if (!info) continue;
-    const heading = adminRow(module.display_name, modes[info.audience], button("模块设置", () => moduleSettings(info)));
-    heading.firstElementChild.append(capacity(info));
+    const heading = adminRow(module.display_name, modes[info.audience], button("设置权限", () => moduleSettings(info)));
     heading.classList.add("schedule-module");
-    group.append(heading);
+    group.append(heading, fold("使用名额", [capacity(info)]));
     for (const task of module.tasks) {
-      const detail = task.scheduled && module.audience !== "paused" ? `每日 ${task.time}` : `${task.time} · 已暂停`;
+      const plan = protection.plans?.[task.task_id];
+      const detail = task.scheduled && module.audience !== "paused"
+        ? "每日 " + task.time + (plan?.next && schedulerEnabled ? " · 下次 " + stamp(plan.next) : "")
+        : task.time + " · 已暂停";
       group.append(adminRow(task.name, detail, button("设置时间", () => {
         const clock = node("input");
         clock.type = "text";
@@ -1302,7 +1357,7 @@ function renderSchedules() {
           }
           const time = `${match[1].padStart(2, "0")}:${match[2]}`;
           await api(`/api/admin/schedules/${encodeURIComponent(task.task_id)}`, "PUT",
-            { time, enabled: enabled.checked });
+            { time, enabled: enabled.checked, expected_time: task.time, expected_enabled: task.scheduled });
           await loadCatalog();
           renderSchedules();
           byId("admin-dialog").close();
@@ -1310,6 +1365,12 @@ function renderSchedules() {
         }));
       })));
     }
+    group.append(fold("运行情况", module.tasks.map(task => {
+      const info = protection.plans?.[task.task_id];
+      const summary = Object.entries(info?.today || {}).map(([key,count]) => statusLabels[key] + " " + count).join(" · ");
+      return adminRow(task.name, (info?.last ? "最近计划 " + stamp(info.last.planned_at) : "暂无执行记录") +
+        (summary ? " · 今日 " + summary : ""));
+    })));
     list.append(group);
   }
 }
@@ -1336,6 +1397,7 @@ async function showNotificationSettings() {
     const form = settingForm(fields, "保存设置", async message => {
       const saved = await api("/api/personal/notification", "PUT", { mode: mode.value, token: token.value || null });
       token.value = "";
+      welcomeInfo = undefined;
       token.placeholder = saved.configured ? "已绑定，留空保留现有码" : "粘贴你的个人推送码";
       test.disabled = !saved.configured;
       remove.disabled = !saved.configured;
@@ -1356,6 +1418,7 @@ async function showNotificationSettings() {
       try {
         await api("/api/personal/notification", "DELETE");
         token.value = "";
+        welcomeInfo = undefined;
         token.placeholder = "粘贴你的个人推送码";
         test.disabled = true;
         remove.disabled = true;
@@ -1568,7 +1631,7 @@ function moduleSettings(module) {
     each: ["每人绑定上限",1,100] }, module.quota);
   adminDialog(module.name, settingForm([settingField("开放范围", picker), fields.group,
     node("p", "人数按绑定用户去重，含管理员。降低上限不会删除现有账号。", "muted")], "保存设置", async () => {
-    await api("/api/admin/limits/" + encodeURIComponent(module.id), "PUT", { audience: picker.value, quota: fields.read() });
+    await api("/api/admin/limits/" + encodeURIComponent(module.id), "PUT", { audience: picker.value, quota: fields.read(), expected_audience: module.audience, expected_quota: module.quota });
     await loadCatalog();
     await refreshAdmin();
     byId("admin-dialog").close();
@@ -1580,7 +1643,9 @@ function moduleSettings(module) {
 }
 
 function showAdminPanel(id) {
-  window.history.replaceState(null, "", id === "admin-overview" ? "#admin" : "#" + id);
+  if (!confirmLeavingSettings()) return;
+  const hash = id === "admin-overview" ? "#admin" : "#" + id;
+  if (location.hash !== hash) window.history.pushState(null, "", hash);
   selectAdminView(id);
   window.scrollTo(0, 0);
 }
@@ -1602,34 +1667,42 @@ function renderOverview(data) {
   const head = node("div", "", "overview-title");
   head.append(node("h2", "今日概览"), node("span", mode, "status " + (warning ? "partial" : "success")));
   const metrics = node("div", "", "metrics");
-  const failures = ["failed", "partial", "interrupted", "missed"].reduce((n,k) => n + (results[k] || 0), 0);
-  metrics.append(metric("定时成功", results.success || 0, failures + " 次异常", "admin-schedules", failures > 0),
-    metric("执行中", data.active, data.queued + " 个排队中", "admin-schedules"),
+  const attention = issues.length + Number(Boolean(data.protected)) + Number(Boolean(data.registration_protected))
+    + Number(Boolean(policy.maintenance)) + Number(!schedulerEnabled);
+  const pendingMetric = button("", () => {
+    const target = byId("admin-overview").querySelector(".issue-group, .notice.error");
+    if (!target) return;
+    if (target.tagName === "DETAILS") target.open = true;
+    target.scrollIntoView({block:"center"});
+  });
+  pendingMetric.className = "metric" + (attention ? " attention" : "");
+  pendingMetric.disabled = !attention;
+  pendingMetric.append(node("span","待处理"), node("strong",String(attention)),
+    node("span",attention ? "查看异常" : "暂无异常","muted"));
+  metrics.append(metric("定时成功", results.success || 0, "查看模块", "admin-schedules"), pendingMetric,
     metric("平台用户", data.users + " / " + policy.users, "今日新增 " + data.today + " 人", "admin-users-panel"),
-    metric("注册失败", data.failures, data.failures ? "查看安全防护" : "今日无失败", "admin-security", data.failures > 0));
+    metric("执行中", data.active, data.queued + " 个排队中", "admin-operations"));
   const root = byId("admin-overview");
-  root.replaceChildren(head);
+  const openModules = new Set([...root.querySelectorAll("details[open]")].map(item => item.dataset.module));
+  root.replaceChildren(head, metrics);
+  if (attention) root.append(node("h3", "需要处理"));
+  else root.append(node("p", "✓ 系统运行正常 · 定时服务已启动", "overview-ok"));
   if (data.protected) root.append(node("p","资源保护期间暂停注册、新增绑定和手动执行。","notice error"));
   if (data.registration_protected) root.append(node("p","注册请求过多，暂时停止新用户注册。","notice error"));
   if (policy.maintenance) root.append(node("p","维护中，普通用户访问与定时任务已暂停。","notice error"));
   if (!schedulerEnabled) root.append(node("p","定时服务尚未启动，保存的计划暂不会执行。","notice error"));
-  root.append(node("h3", "需要处理"));
-  if (!issues.length) root.append(node("p","今天暂无定时或通知异常。","muted"));
-  const tasks = catalog.flatMap(module => module.tasks);
-  for (const issue of issues) {
-    const task = tasks.find(item => item.task_id === issue.task_id);
-    const reason = [issue.status !== "success" && statusLabels[issue.status],
-      issue.notification_status === "failed" && "微信通知失败"].filter(Boolean).join(" · ");
-    const row = adminRow(issue.username, (task?.name || issue.task_id) + " · " + reason,
-      button("查看详情", () => inspectPlatformUser(issue.user_id)));
-    row.classList.add("attention-row");
-    root.append(row);
-  }
-  if (issues.length === 50) root.append(node("p","仅显示最近 50 项。","muted"));
-  root.append(metrics, node("h3", "模块使用情况"));
+  problemGroups(issues, root);
+  root.append(node("h3", "模块使用情况"));
   for (const m of data.modules) {
-    const row = adminRow(m.name, modes[m.audience], button("管理模块", () => moduleSettings(m)));
-    row.firstElementChild.append(capacity(m));
+    const row = node("details", "", "module-usage");
+    row.dataset.module = m.id;
+    row.open = openModules.has(m.id);
+    const summary = node("summary");
+    const full = m.usage.people >= m.quota.people || m.usage.total >= m.quota.total;
+    const times = catalog.find(mod => mod.module_id === m.id)?.tasks.filter(t => t.scheduled).map(t => t.time) || [];
+    const text = [modes[m.audience], full ? "已满" : "", m.audience !== "paused" ? times.join(" / ") : ""].filter(Boolean);
+    summary.append(node("strong", m.name), node("span", text.join(" · "), full ? "status partial" : "muted"));
+    row.append(summary, capacity(m), button("管理模块", () => moduleSettings(m)));
     root.append(row);
   }
 }
@@ -1652,39 +1725,22 @@ function capacity(info) {
 function renderProtection(data) {
   const policy = data.policy;
   renderOverview(data);
-  const security = numberFields({
-    per_ip: ["每个 IP 每日注册",1,100], failures: ["10 分钟失败上限",2,30],
-    ban_minutes: ["限制注册时长（分钟）",1,240], sms: ["每个手机号每日短信",1,20],
-    manual: ["单账号间隔（秒）",10,3600], batch: ["批量间隔（秒）",30,3600], sync: ["刷新角色间隔（秒）",30,3600],
-    workers: ["并发任务上限",1,3], queue: ["定时队列上限",1,100]
-  }, policy);
-  const controls = [...security.group.children];
-  for (const [i, title] of [[0, "注册与短信"], [4, "手动操作间隔"], [7, "服务器负载"]]) controls[i].before(node("h3", title));
-  const platform = numberFields({ users: ["用户总上限",1,500], daily: ["每日新增上限",1,500] }, policy);
-  const registrationToggle = node("input");
-  const maintenance = node("input");
-  for (const item of [registrationToggle, maintenance]) item.type = "checkbox";
-  registrationToggle.checked = policy.registration;
-  maintenance.checked = policy.maintenance;
-  const save = async (feedback, changes) => {
-    if (changes.maintenance && !policy.maintenance &&
-        !window.confirm("开启维护模式将暂停普通用户访问和定时任务，确认开启？")) return;
-    const next = { ...policy, ...changes };
-    await api("/api/admin/protection", "PUT", next);
-    Object.assign(policy, changes);
-    renderOverview(data);
-    notice(feedback, "设置已保存");
-  };
-  byId("admin-platform").replaceChildren(node("h2", "平台设置"),
-    settingForm([settingField("开放注册 ", registrationToggle), platform.group,
-      settingField("维护模式（暂停普通用户访问与定时任务） ", maintenance)], "保存平台设置",
-      feedback => save(feedback, { ...platform.read(), registration: registrationToggle.checked, maintenance: maintenance.checked })));
-  byId("admin-security").replaceChildren(node("h2", "安全防护"),
-    node("p", "注册请求过多仅暂停注册。服务器资源不足时还会暂停新增绑定和手动执行。两种保护各持续 30 分钟。", "muted"),
-    settingForm([security.group], "保存防护设置", feedback => save(feedback, security.read())),
-    node("h3", "近期保护记录"), ...data.events.map(e => adminRow(e.message, dateFormat.format(new Date(e.at * 1000)))),
-    ...(data.events.length ? [] : [node("p", "暂无异常", "muted")]));
+  renderPlatformForms(data);
+  renderOperations(data);
 }
+
+function renderOperations(data) {
+  const root = byId("admin-operations");
+  const mb = (data.db_bytes / 1048576).toFixed(2);
+  root.replaceChildren(node("h2", "运行维护"),
+    adminRow("定时服务 · " + (schedulerEnabled ? "运行中" : "未启动"), "最近检查 " + stamp(data.checked)),
+    adminRow("当前任务", data.active + " 个执行中 · " + data.queued + " 个排队中 · " + data.pending_push + " 条通知待处理"),
+    auditFold("通知记录", "/api/admin/notifications", "admin"),
+    auditFold("管理员操作 · 最近 7 天", "/api/admin/actions", "audit"),
+    fold("数据维护 · " + mb + " MB", [adminRow("最近 7 天 · " + data.run_count + " 条运行记录", "最近清理 " + stamp(data.pruned))]),
+    fold("保护记录 · 最近 10 条", data.events.length ? data.events.map(e => adminRow(e.message, stamp(e.at * 1000))) : [node("p", "暂无保护记录", "muted")]));
+}
+
 byId("admin-dialog").addEventListener("close", () => byId("admin-dialog-body").replaceChildren());
 const workspaceHeader = byId("workspace-header");
 const topButton = byId("back-to-top");
@@ -1702,8 +1758,16 @@ topButton.addEventListener("click", () => {
     behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth",
   });
 });
+window.addEventListener("beforeunload", event => {
+  if (document.querySelector("form[data-dirty]")) { event.preventDefault(); event.returnValue = ""; }
+});
 window.addEventListener("hashchange", () => {
+  if (!confirmLeavingSettings()) {
+    window.history.replaceState(null, "", "#admin-platform");
+    return;
+  }
   if (acceptAuthLink()) return;
   void showWorkspace();
 });
+bindWorkspaceControls();
 void initializePlatform();

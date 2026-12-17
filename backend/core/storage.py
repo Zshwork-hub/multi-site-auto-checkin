@@ -42,6 +42,7 @@ class SQLitePlatformStore:
         self._cipher = Fernet(master_key)
         self.owner_id: str | None = None
         self.enforce_limits = False
+        self.last_pruned = None
         self._initialize()
 
     def for_user(self, user_id: str) -> SQLitePlatformStore:
@@ -316,6 +317,11 @@ class SQLitePlatformStore:
 
     def update_binding(self, credential_id: str, name: str, enabled: bool) -> bool:
         with self._connection() as connection:
+            if self.enforce_limits and enabled and connection.execute(
+                    "SELECT 1 FROM credentials WHERE id=? AND owner_id=? AND status='paused'",
+                    (credential_id, self.owner_id)).fetchone():
+                from .delivery import baseline
+                baseline(connection, "binding", credential_id)
             return connection.execute(
                 "UPDATE credentials SET name = ?, status = ? WHERE id = ? AND (? IS NULL OR owner_id = ?)",
                 (name, "active" if enabled else "paused", credential_id, self.owner_id, self.owner_id),
@@ -436,6 +442,12 @@ class SQLitePlatformStore:
             if connection.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='scheduled_runs'").fetchone():
                 connection.execute("DELETE FROM scheduled_runs WHERE day < ?",
                                    (cutoff.date().isoformat(),))
+            if connection.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='delivery_queue'").fetchone():
+                connection.execute("DELETE FROM delivery_queue WHERE day < ?", (cutoff.date().isoformat(),))
+                connection.execute("DELETE FROM admin_actions WHERE created < ?", (int(cutoff.timestamp()),))
+                connection.execute("DELETE FROM plan_baselines WHERE since < ?", (cutoff.astimezone(timezone.utc).isoformat(),))
+                connection.execute("DELETE FROM guard_events WHERE at < ?", (int(cutoff.timestamp()),))
+        self.last_pruned = now or datetime.now(timezone.utc)
 
     def start_run(self, task_id: str, account_id: str, *, credential_id: str | None = None,
                   batch_id: str = "") -> str:

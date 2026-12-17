@@ -7,7 +7,7 @@ import time
 from .registry import ModuleRegistry
 from .storage import BEIJING, SQLitePlatformStore, run_history_start
 from .users import User
-from . import protection as guard
+from . import delivery, protection as guard
 
 
 class PlatformSettings:
@@ -47,6 +47,7 @@ class PlatformSettings:
                 db.execute("ALTER TABLE scheduled_runs ADD COLUMN notification_status TEXT")
 
             guard.initialize(db)
+            delivery.initialize(db)
             db.executemany("INSERT OR IGNORE INTO module_audience VALUES(?,?)",
                            [(m.module_id, m.default_audience) for m in registry.list_manifests()])
             store.enforce_limits = bool(db.execute(
@@ -92,21 +93,38 @@ class PlatformSettings:
                 return module
         raise KeyError(module_id)
 
-    def set_audience(self, module_id, audience):
+    def set_audience(self, module_id, audience, *, actor=None):
         self.registry.get(module_id)
         with self.store._connection() as db:
+            if actor:
+                delivery.baseline(db, "module", module_id)
+                delivery.audit(db, actor, "调整模块范围", module_id)
             db.execute("INSERT INTO module_audience VALUES (?, ?) ON CONFLICT(module_id) "
                        "DO UPDATE SET audience=excluded.audience", (module_id, audience))
 
-    def set_schedule(self, task_id, clock, enabled):
+    def set_schedule(self, task_id, clock, enabled, *, expected=None, actor=None):
         if task_id not in self.registry.tasks():
             raise KeyError(task_id)
         with self.store._connection() as db:
+            db.execute("BEGIN IMMEDIATE")
+            task = self.registry.tasks()[task_id]
+            previous = db.execute("SELECT time,enabled FROM task_schedules WHERE task_id=?", (task_id,)).fetchone()
+            current = tuple(previous) if previous else (task.daily_time, task.default_enabled)
+            if expected is not None and current != expected:
+                raise ValueError("计划已修改")
+            if actor and current != (clock, enabled):
+                delivery.baseline(db, "task", task_id)
+            if actor:
+                delivery.audit(db, actor, "调整调度", task_id + " · " + (clock if enabled else "暂停"))
             db.execute("INSERT INTO task_schedules VALUES (?, ?, ?) ON CONFLICT(task_id) "
                        "DO UPDATE SET time=excluded.time, enabled=excluded.enabled", (task_id, clock, enabled))
 
     def set_personal_task(self, user_id, task_id, enabled):
         with self.store._connection() as db:
+            previous = db.execute("SELECT enabled FROM personal_tasks WHERE user_id=? AND task_id=?",
+                                  (user_id, task_id)).fetchone()
+            if enabled != (bool(previous[0]) if previous else True):
+                delivery.baseline(db, "personal", user_id + ":" + task_id)
             db.execute("INSERT INTO personal_tasks VALUES (?, ?, ?) ON CONFLICT(user_id, task_id) "
                        "DO UPDATE SET enabled=excluded.enabled", (user_id, task_id, enabled))
 
@@ -169,11 +187,15 @@ class PlatformSettings:
 
     def record_missed(self, user_id, task_id, planned, now):
         with self.store._connection() as db:
-            return db.execute(
+            inserted = db.execute(
                 "INSERT OR IGNORE INTO scheduled_runs (user_id, task_id, day, planned_at, started_at, status) "
                 "VALUES (?, ?, ?, ?, ?, 'missed')",
                 (user_id, task_id, planned.date().isoformat(), planned.isoformat(), now.isoformat()),
             ).rowcount == 1
+
+            if inserted:
+                delivery.enqueue(db, user_id, task_id, planned.date().isoformat(), "missed")
+            return inserted
 
     def set_notification_status(self, user_id, task_id, day, status):
         with self.store._connection() as db:
@@ -195,13 +217,37 @@ class PlatformSettings:
 
     def finish_scheduled(self, user_id, task_id, day, status):
         with self.store._connection() as db:
-            db.execute("UPDATE scheduled_runs SET status = ? WHERE user_id = ? AND task_id = ? AND day = ?",
-                       (status, user_id, task_id, day))
+            if db.execute("UPDATE scheduled_runs SET status = ? WHERE user_id = ? AND task_id = ? AND day = ? AND status='running'",
+                          (status, user_id, task_id, day)).rowcount:
+                delivery.enqueue(db, user_id, task_id, day, status)
 
     def mark_interrupted(self):
         now = datetime.now(timezone.utc).isoformat()
         with self.store._connection() as db:
+            db.execute("BEGIN IMMEDIATE")
+            unfinished = db.execute("SELECT user_id, task_id, day FROM scheduled_runs WHERE status='running'").fetchall()
+            for row in unfinished:
+                delivery.enqueue(db, row["user_id"], row["task_id"], row["day"], "interrupted")
             db.execute("UPDATE scheduled_runs SET status = 'interrupted', interrupted_at = ? WHERE status = 'running'",
                        (now,))
             db.execute("UPDATE runs SET status = 'interrupted', finished_at = ?, summary = '任务运行中断' "
                        "WHERE status = 'running'", (now,))
+
+    def repair_runs(self, now, active):
+        # 持续写入失败时，等任务退出并经过宽限期再纠正状态，绝不再次请求第三方。
+        cutoff = now - timedelta(minutes=15)
+        with self.store._connection() as db:
+            db.execute("BEGIN IMMEDIATE")
+            pending = db.execute("SELECT id,owner_id,task_id FROM runs WHERE status='running' AND started_at<?",
+                                 (cutoff.astimezone(timezone.utc).isoformat(),)).fetchall()
+            for run in pending:
+                if (run["owner_id"], run["task_id"]) not in active:
+                    db.execute("UPDATE runs SET status='interrupted',finished_at=?,summary=? WHERE id=? AND status='running'",
+                               (now.astimezone(timezone.utc).isoformat(), "结果未确认，请查看站点状态", run["id"]))
+            pending = db.execute("SELECT user_id,task_id,day FROM scheduled_runs WHERE status='running' AND started_at<?",
+                                 (cutoff.astimezone(BEIJING).isoformat(),)).fetchall()
+            for row in pending:
+                if (row["user_id"], row["task_id"]) not in active:
+                    db.execute("UPDATE scheduled_runs SET status='interrupted',interrupted_at=? "
+                               "WHERE user_id=? AND task_id=? AND day=?", (now.isoformat(), *row))
+                    delivery.enqueue(db, *row, "interrupted")

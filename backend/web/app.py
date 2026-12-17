@@ -32,6 +32,7 @@ from backend.modules.mihoyo.qr_login import MiHoYoQRLoginService, QRLoginError
 from backend.modules.mihoyo.web_login import MiHoYoWebLogin, WebLoginError
 from .auth import current_user, owned_store, router as auth_router
 from .settings import router as settings_router
+from .operations import router as operations_router
 
 
 STATIC_DIR = Path(__file__).with_name("static")
@@ -147,6 +148,7 @@ def create_app(
     if multiuser:
         app.include_router(auth_router)
         app.include_router(settings_router)
+        app.include_router(operations_router)
     qr_lock = Lock()
     execution_lock = Lock()
 
@@ -405,13 +407,15 @@ def create_app(
         return {"role_count": len(profiles)}
 
     @app.post("/api/tasks/{task_id:path}/run")
-    def run_task(task_id: str, credential_id: Optional[str] = None, current=storage_dependency,
+    def run_task(task_id: str, credential_id: Optional[str] = None, makeup: bool = False, current=storage_dependency,
                  user=viewer_dependency) -> dict[str, Any]:
         runner = scoped_executor(current)
         try:
             if daily:
-                report = daily.run(user, task_id, credential_id)
+                report = daily.run(user, task_id, credential_id, makeup=makeup)
             else:
+                if makeup:
+                    raise HTTPException(400, "补签只适用于平台账号")
                 if not execution_lock.acquire(blocking=False):
                     raise TaskBusy
                 try:

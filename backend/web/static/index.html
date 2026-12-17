@@ -4,8 +4,9 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
   <title>个人签到台</title>
-  <link rel="stylesheet" href="/assets/styles.css?v=7">
-  <script src="/assets/app.js?v=8" defer></script>
+  <link rel="stylesheet" href="/assets/styles.css?v=10">
+  <script src="/assets/workspace.js?v=10" defer></script>
+  <script src="/assets/app.js?v=10" defer></script>
 </head>
 <body>
   <header id="workspace-header" class="masthead">
@@ -59,9 +60,12 @@
     <section id="today" class="today-panel" aria-labelledby="today-title" hidden>
       <div class="section-heading">
         <h1 id="today-title">今日签到</h1>
-        <span id="today-date" class="muted">北京时间</span>
+        <div class="actions"><span id="today-date" class="muted">北京时间</span>
+          <button type="button" id="refresh-today">刷新</button></div>
       </div>
+      <p id="today-updated" class="muted"></p>
       <p id="today-status" class="notice" role="status"></p>
+      <aside id="welcome" class="panel" hidden></aside>
       <div id="today-tasks"></div>
     </section>
     <section id="accounts" aria-labelledby="accounts-title">
@@ -92,6 +96,12 @@
         </div>
         <button id="refresh-history" type="button">刷新记录</button>
       </div>
+      <div class="view-switch" id="history-switch" hidden>
+        <button type="button" aria-pressed="true">签到记录</button>
+        <button type="button" aria-pressed="false">通知记录</button>
+      </div>
+      <div id="push-log" hidden></div>
+      <div id="checkin-log">
       <div class="history-filters">
         <select id="history-account" aria-label="按绑定账号筛选"><option value="">全部账号</option></select>
         <select id="history-task" aria-label="按任务筛选"><option value="">全部任务</option></select>
@@ -104,38 +114,44 @@
         <summary>定时与通知异常</summary>
         <div id="personal-schedule-issue-list"></div>
       </details>
+      </div>
     </section>
     </div>
     <section id="admin" hidden>
       <div class="section-heading">
         <h1>平台管理</h1>
-        <button id="refresh-admin" type="button">刷新概览</button>
+        <button id="refresh-admin" type="button">刷新</button>
       </div>
       <div class="admin-nav" role="group" aria-label="管理功能">
-        <button type="button" data-admin-view="admin-overview" aria-controls="admin-overview" aria-pressed="true">概览</button>
-        <button type="button" data-admin-view="admin-users-panel" aria-controls="admin-users-panel" aria-pressed="false">用户</button>
-        <button type="button" data-admin-view="admin-schedules" aria-controls="admin-schedules" aria-pressed="false">模块与调度</button>
-        <button type="button" data-admin-view="admin-security" aria-controls="admin-security" aria-pressed="false">安全防护</button>
-        <button type="button" data-admin-view="admin-platform" aria-controls="admin-platform" aria-pressed="false">平台设置</button>
+        <button type="button" data-admin-view="admin-overview" aria-controls="admin-overview" aria-pressed="true">工作台</button>
+        <button type="button" data-admin-view="admin-users-panel" aria-controls="admin-users-panel" aria-pressed="false">用户<span>管理</span></button>
+        <button type="button" data-admin-view="admin-schedules" aria-controls="admin-schedules" aria-pressed="false">模块<span>管理</span></button>
+        <button type="button" data-admin-view="admin-platform" aria-controls="admin-platform" aria-pressed="false"><span>平台</span>设置</button>
+        <button type="button" data-admin-view="admin-operations" aria-controls="admin-operations" aria-pressed="false">运行<span>维护</span></button>
       </div>
       <p class="notice" id="admin-status" role="status"></p>
       <section id="admin-overview" class="panel admin-panel"></section>
       <section id="admin-users-panel" class="panel admin-panel" hidden>
           <h2>用户管理</h2>
           <form id="user-search" class="search-form">
-            <label for="user-query" class="muted">按用户名、账号备注、模块编号或用户编号查找</label>
+            <label for="user-query" class="muted">按用户名、备注、角色名或 UID 查找</label>
             <div class="search-controls">
               <input id="user-query" type="search" placeholder="搜索用户或账号" autocomplete="off" maxlength="80">
               <button class="primary" type="submit">查询</button>
             </div>
           </form>
+          <div class="view-switch" id="user-scope">
+            <button type="button" data-scope="all" aria-pressed="true">全部</button>
+            <button type="button" data-scope="issues" aria-pressed="false">有异常</button>
+            <button type="button" data-scope="paused" aria-pressed="false">已暂停</button>
+          </div>
           <p id="user-count" class="muted" role="status"></p>
           <div id="admin-users" aria-live="polite"></div>
       </section>
-      <section id="admin-security" class="panel admin-panel" hidden></section>
+      <section id="admin-operations" class="panel admin-panel" hidden></section>
       <section id="admin-platform" class="panel admin-panel" hidden></section>
       <section class="panel admin-panel" id="admin-schedules" hidden>
-        <h2>模块与任务调度</h2>
+        <h2>模块管理</h2>
         <p id="scheduler-status" class="muted">每日计划 · 北京时间</p>
         <p id="schedule-feedback" class="notice schedule-feedback" role="status"></p>
         <div id="schedule-list"></div>

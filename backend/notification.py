@@ -9,7 +9,7 @@ from signers.base import beijing_now, markdown_escape, push_message
 
 
 LOGGER = logging.getLogger("checkin.platform.notification")
-STATUS_LABELS = {"success": "成功", "failed": "失败", "skipped": "跳过", "missed": "错过定时"}
+STATUS_LABELS = {"success": "成功", "failed": "失败", "skipped": "跳过", "missed": "错过定时", "interrupted": "运行中断", "partial": "部分完成"}
 
 
 def notify_run(report: ExecutionReport) -> None:
@@ -33,7 +33,7 @@ def notify_run(report: ExecutionReport) -> None:
 
 def notify_personal(settings, user_id, task_name, report):
     mode, encrypted = settings.notification(user_id)
-    needs_attention = report.status in {"failed", "missed"}
+    needs_attention = report.status in {"failed", "partial", "interrupted", "missed"}
     if not encrypted or mode == "off" or (mode == "failure" and not needs_attention):
         return None
     status = STATUS_LABELS.get(report.status, report.status)

@@ -13,7 +13,7 @@ from threading import BoundedSemaphore
 from uuid import uuid4
 
 from .storage import SQLitePlatformStore
-from . import protection as guard
+from . import delivery, protection as guard
 
 
 RESET_TTL = 86400
@@ -210,11 +210,13 @@ class UserStore:
                 WHERE auth_attempts.hits < 30
             """, (source, now + 60)).rowcount == 1
 
-    def create_reset(self, user_id: str) -> str:
+    def create_reset(self, user_id: str, *, actor=None) -> str:
         code = secrets.token_urlsafe(24)
         with self.store._connection() as db:
             if not db.execute("SELECT 1 FROM platform_users WHERE id = ? AND role = 'user'", (user_id,)).fetchone():
                 raise KeyError(user_id)
+            if actor:
+                delivery.audit(db, actor, "生成密码重置链接", user_id[:8])
             db.execute("INSERT INTO password_resets VALUES (?, ?, ?) ON CONFLICT(user_id) "
                        "DO UPDATE SET token_hash=excluded.token_hash, expires_at=excluded.expires_at",
                        (user_id, _digest(code), int(time.time()) + RESET_TTL))
@@ -269,9 +271,11 @@ class UserStore:
                 FROM platform_users u LEFT JOIN credentials c ON c.owner_id = u.id
                 WHERE instr(u.username_key, ?) > 0 OR instr(u.id, ?) > 0 OR EXISTS (
                     SELECT 1 FROM credentials b WHERE b.owner_id=u.id
-                    AND (instr(lower(b.name), ?) > 0 OR instr(lower(b.module_id), ?) > 0))
+                    AND (instr(lower(b.name), ?) > 0 OR instr(lower(b.module_id), ?) > 0
+                    OR EXISTS (SELECT 1 FROM accounts a WHERE a.credential_id=b.id AND a.status='active'
+                        AND (instr(lower(a.name), ?) > 0 OR instr(a.external_uid, ?) > 0))))
                 GROUP BY u.id ORDER BY u.username_key
-            """, (query, query, query, query)).fetchall()
+            """, (query, query, query, query, query, query)).fetchall()
         return [dict(row) for row in rows]
 
     def all_users(self) -> list[User]:
@@ -283,11 +287,14 @@ class UserStore:
         with self.store._connection() as db:
             return db.execute("SELECT 1 FROM platform_users WHERE id = ? AND enabled = 1", (user_id,)).fetchone() is not None
 
-    def set_enabled(self, user_id: str, enabled: bool) -> None:
+    def set_enabled(self, user_id: str, enabled: bool, *, actor=None) -> None:
         with self.store._connection() as db:
             updated = db.execute("UPDATE platform_users SET enabled = ? WHERE id = ? AND role = 'user'",
                                  (enabled, user_id)).rowcount
             if not updated:
                 raise KeyError(user_id)
+            if actor:
+                delivery.baseline(db, "owner", user_id)
+                delivery.audit(db, actor, "恢复访问" if enabled else "暂停访问", user_id[:8])
             if not enabled:
                 db.execute("DELETE FROM platform_sessions WHERE user_id = ?", (user_id,))

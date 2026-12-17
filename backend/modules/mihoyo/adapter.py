@@ -48,6 +48,7 @@ class MiHoYoModule:
         return [
             TaskDefinition(
                 task_id="mihoyo.game_checkin",
+                supports_makeup=True,
                 module_id="mihoyo",
                 name="米游社游戏签到",
                 description="签到所有已绑定的米哈游国服游戏角色",

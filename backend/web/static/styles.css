@@ -17,6 +17,7 @@
 }
 
 * { box-sizing: border-box; }
+html { scrollbar-gutter: stable; }
 [hidden], .notice:empty { display: none !important; }
 body { margin: 0; font-size: 15px; line-height: 1.55; }
 h1, h2, h3, p { margin: 0; }
@@ -26,7 +27,7 @@ h3 { font-size: 17px; line-height: 1.4; }
 a { color: var(--accent); text-underline-offset: 4px; }
 .muted { color: var(--muted); font-size: 14px; }
 .frame { width: min(1080px, calc(100% - 40px)); margin-inline: auto; }
-main { padding-block: clamp(22px, 4vw, 44px) 56px; }
+main { padding-block: clamp(22px, 4vw, 44px) calc(80px + env(safe-area-inset-bottom)); }
 .filing { text-align: center; padding: 0 44px 24px; font-size: 13px; color: var(--muted); }
 body:not(:has(#platform-auth:not([hidden]) #auth-switch:not([hidden]))) .filing,
 body:has(#password-hint:not([hidden])) .filing { display: none; }
@@ -136,7 +137,13 @@ textarea { resize: vertical; }
 .today-panel .history-row { padding: clamp(14px, 2.5vw, 24px); align-items: flex-start; }
 .today-panel .history-row-body strong { font-weight: 700; }
 .today-issues { margin: 8px 0 0; padding-inline-start: 1.2em; color: var(--danger); font-size: 14px; }
-.task-actions { display: grid; justify-items: end; }
+.task-actions { max-width: 100%; text-align: right; overflow-wrap: anywhere; }
+.task-actions > summary { justify-content: flex-end; }
+#today-tasks .actions { min-width: 0; max-width: 100%; gap: 4px; }
+#today-tasks .actions > a { display: inline-flex; align-items: center; min-height: var(--control); font-size: 14px; }
+#today-tasks .actions > button { flex-shrink: 1; overflow-wrap: anywhere; }
+#today-tasks .task-actions[open] { flex-basis: 100%; }
+#today-tasks .task-actions p { margin-left: auto; }
 .task-actions button { margin-bottom: 4px; }
 .status.partial, .status.missed { background: #fbf1dc; color: #624211; }
 .history-filters, .history-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 12px; }
@@ -368,7 +375,7 @@ progress::-webkit-progress-value { background: var(--accent); border-radius: 6px
 #admin .admin-nav button { color: var(--muted); padding-inline: 12px; text-align: left; }
 #admin .admin-nav button[aria-pressed="true"] { background: var(--accent); color: white; box-shadow: none; }
 #admin { display: grid; grid-template-columns: 172px minmax(0, 1fr); column-gap: 26px; align-items: start; }
-#admin > .section-heading { grid-column: 1/-1; margin-bottom: 22px; }
+#admin > .section-heading { grid-column: 1/-1; min-height: var(--control); margin-bottom: 22px; }
 #admin .admin-nav { display: grid; width: 100%; position: sticky; top: 90px; grid-row: 2/5; }
 #admin .admin-nav button::before { content: ""; display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: currentColor; margin: 0 12px 2px 4px; }
 #admin-status, .admin-panel { grid-column: 2; min-width: 0; }
@@ -382,7 +389,14 @@ progress::-webkit-progress-value { background: var(--accent); border-radius: 6px
 #admin .history-row button { background: var(--soft); }
 #admin .history-row button:hover { background: #d8ebdf; }
 #admin-overview { border: 0; }
-#admin-overview .metrics { margin-top: 22px; }
+#admin-overview .metrics { margin-bottom: 14px; }
+.overview-ok { color: var(--accent); font-size: 14px; font-weight: 600; }
+.module-usage + .module-usage { border-top: 1px solid var(--line); }
+.module-usage summary { display: flex; align-items: center; min-height: 50px; gap: 8px; }
+.module-usage summary strong { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.module-usage summary::after { content: "›"; color: var(--accent); font-size: 21px; width: 24px; line-height: 24px; text-align: center; flex: none; }
+.module-usage[open] summary::after { transform: rotate(90deg); }
+.module-usage button { margin-block: 12px; background: var(--soft); color: var(--accent); }
 #admin-overview .attention-row button { background: var(--accent); color: white; }
 #admin-overview .attention-row button:hover { background: var(--accent-hover); }
 .capacity { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 18px; max-width: 420px; color: var(--muted); font-size: 14px; margin-top: 8px; }
@@ -399,16 +413,19 @@ progress::-webkit-progress-value { background: var(--accent); border-radius: 6px
 #admin-dialog-body > form + button { width: 100%; }
 @media (max-width: 930px) {
   #admin { display: block; }
-  #admin .admin-nav { display: flex; position: static; }
+  #admin .admin-nav { display: flex; flex-wrap: nowrap; overflow-x: auto; position: static; scrollbar-width: thin; }
+  #admin .admin-nav button { flex: none; white-space: nowrap; }
   #admin .admin-nav button::before { display: none; }
 }
 @media (max-width: 700px) {
   .metrics { grid-template-columns: 1fr 1fr; }
   .metric { padding: 12px; }
-  #admin .admin-nav { display: grid; grid-template-columns: repeat(6,1fr); gap: 4px; }
-  #admin .admin-nav button { grid-column: span 2; padding: 4px; text-align: center; background: #e6ede8; }
-  #admin .admin-nav button:nth-child(n+4) { grid-column: span 3; }
-  #admin > .section-heading { margin-bottom: 12px; }
+  main:has(#admin:not([hidden])) { padding-top: 10px; }
+  #admin .admin-nav { gap: 2px; margin-bottom: 12px; }
+  #admin .admin-nav button { flex-grow: 1; padding: 4px 6px; text-align: center; background: #e6ede8; }
+  #admin > .section-heading { margin-bottom: 8px; }
+  #admin > .section-heading h1 { font-size: 21px; }
+  #today-tasks .task-actions { margin-left: auto; }
   #admin .history-row:has(.capacity) { align-items: start; flex-wrap: wrap; }
   #admin .history-row:has(.capacity) .history-row-body { flex: 1 0 100%; }
   .capacity { gap: 10px; margin-block: 8px; }
@@ -418,10 +435,82 @@ progress::-webkit-progress-value { background: var(--accent); border-radius: 6px
   #workspace-nav > a, .workspace-menu > summary { padding-inline: 5px; }
 }
 @media (max-width: 370px) {
+  #admin .admin-nav button { padding-inline: 3px; font-size: 13px; }
+  #workspace-nav { gap: 0; }
+  #workspace-nav > a, .workspace-menu > summary { padding-inline: 3px; }
+  .metric { min-width: 0; overflow-wrap: anywhere; }
   .policy-grid { grid-template-columns: 1fr; }
   .metric, #admin .schedule-module { padding: 10px; }
   .admin-panel { padding: 12px; }
 }
+.section-fold { margin-block: 10px; border-top: 1px solid var(--line); }
+.section-fold > summary { padding: 12px 0; min-height: 46px; color: var(--accent); font-weight: 650; overflow-wrap: anywhere; }
+.section-fold > summary::marker { color: var(--accent); }
+.section-fold[open] { padding-bottom: 8px; }
+.section-fold .form-fields { margin-top: 0; }
+.section-fold .notice { margin: 0; }
+#admin-operations h2, #admin-platform h2 { margin-bottom: 16px; }
+#admin-operations .history-row { flex-wrap: wrap; }
+#admin .schedule-group .section-fold { margin: 0 14px; }
+#admin .schedule-group .section-fold summary { font-size: 14px; }
+#admin .admin-nav button { display: block; }
+@media (max-width: 480px) {
+  #admin .admin-nav button span { display: none; }
+  #admin .admin-nav button { min-width: 44px; }
+}
 @media (prefers-reduced-motion: reduce) {
   button, nav a, input { transition: none; }
 }
+
+#today-updated { font-size: 13px; margin: -6px 0 14px; }
+#today-tasks .actions { align-items: center; }
+#today-tasks .history-row > .actions { flex-wrap: wrap; }
+#today-tasks .actions > button { max-width: 100%; }
+#today-tasks .actions > button:first-child { background: var(--soft); }
+#today-tasks .actions > .task-actions { margin-inline-start: auto; }
+#admin .admin-nav .status, .view-switch { min-width: 0; }
+#admin-overview .metric:disabled { opacity: 1; color: inherit; cursor: default; }
+#admin-overview .metric.attention strong { color: var(--danger); }
+#admin-overview .issue-group > summary { color: var(--danger); }
+.status.partial { color: #7e4a12; background: #fff1da; }
+#welcome { background: var(--surface); margin-bottom: 16px; padding: 12px var(--inset) 18px; }
+#welcome h2 { font-size: 18px; }
+#welcome.first-binding:not([hidden]) + #today-tasks > .empty { display: none; }
+.welcome-steps { display: flex; flex-wrap: wrap; gap: 8px 24px; padding: 0; list-style: none; counter-reset: welcome; margin: 14px 0 18px; }
+.welcome-steps li { display: flex; align-items: center; gap: 8px; counter-increment: welcome; color: var(--muted); }
+.welcome-steps li::before { content: counter(welcome); background: var(--soft); border-radius: 50%; width: 24px; text-align: center; color: var(--accent); }
+.welcome-steps .complete::before { content: "✓"; background: var(--accent); color: white; }
+.welcome-actions { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.welcome-actions button:first-child { color: white; background: var(--accent); }
+.welcome-actions button:last-child { border-color: transparent; color: var(--muted); }
+@media (max-width: 530px) { .welcome-steps { flex-direction: column; } }
+.view-switch { display: flex; gap: 4px; margin-block: 14px; flex-wrap: wrap; }
+.view-switch button { flex: 0 1 auto; border: 0; color: var(--muted); background: transparent; }
+.view-switch button[aria-pressed="true"] { color: var(--accent); background: var(--soft); }
+.log-viewer { margin-block: 12px; }
+.log-viewer > label { display: flex; align-items: center; gap: 8px; margin-block: 12px; }
+.log-viewer .status { white-space: nowrap; }
+#push-log { background: var(--surface); padding: 4px var(--inset) 14px; border-radius: var(--radius); }
+#push-log .history-row { padding-inline: 0; }
+#admin-overview .module-usage > summary { width: 100%; }
+#admin-overview .module-usage > summary span { max-width: 65%; overflow-wrap: anywhere; text-align: right; }
+@media (max-width: 480px) {
+  .view-switch button { flex: 1; padding-inline: 7px; }
+  #today .section-heading { gap: 4px; }
+  #today .section-heading .actions { gap: 4px; }
+  #today-date { font-size: 13px; }
+  #refresh-today { padding-inline: 9px; }
+  #admin .admin-nav button { padding-inline: 4px; }
+  #admin .admin-panel .history-row button { padding-inline: 7px; }
+  .admin-panel .history-row-body { flex-basis: 115px; }
+  #admin .section-fold > summary { font-size: 15px; }
+  .log-viewer .history-row { flex-wrap: wrap; }
+}
+
+#admin-dialog .binding-group { font-size: 16px; margin-top: 18px; }
+#admin-dialog .binding-details summary { min-height: 42px; padding-block: 9px; }
+#admin-dialog.user-drawer { width: min(520px, 100%); margin: 0 0 0 auto; max-width: 100%;
+  height: 100dvh; max-height: 100dvh; border-radius: 18px 0 0 18px; }
+#admin-dialog.user-drawer .dialog-body { padding-bottom: calc(28px + env(safe-area-inset-bottom)); }
+#admin-dialog.user-drawer .dialog-heading { padding-top: max(var(--inset), env(safe-area-inset-top)); }
+@media (max-width: 520px) { #admin-dialog.user-drawer { border-radius: 0; } }

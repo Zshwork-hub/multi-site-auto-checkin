@@ -30,6 +30,7 @@ class TaskDefinition:
     default_enabled: bool = True
     daily_time: str = "07:15"
     catchup_minutes: int = 120
+    supports_makeup: bool = False
 
 
 @dataclass(frozen=True)

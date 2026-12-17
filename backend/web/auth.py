@@ -158,9 +158,9 @@ def reset_password(form: ResetForm, users: UserStore = Depends(user_store)):
 
 
 @router.post("/api/admin/users/{user_id}/reset", dependencies=[Depends(admin_user)])
-def create_reset(user_id: str, users: UserStore = Depends(user_store)):
+def create_reset(user_id: str, users: UserStore = Depends(user_store), admin=Depends(admin_user)):
     try:
-        return {"code": users.create_reset(user_id)}
+        return {"code": users.create_reset(user_id, actor=admin.id)}
     except KeyError:
         raise HTTPException(404, "找不到可重置的用户") from None
 
@@ -186,6 +186,7 @@ def inspect_user(user_id: str, request: Request, users: UserStore = Depends(user
     record = next((entry for entry in users.list_users(user_id) if entry["id"] == user_id), None)
     if record is None:
         raise HTTPException(404, "找不到该用户")
+    from .operations import notifications
     store = users.store.for_user(user_id)
     bindings = store.list_credentials(include_paused=True)
     runs_by_binding = {}
@@ -204,6 +205,7 @@ def inspect_user(user_id: str, request: Request, users: UserStore = Depends(user
         "accounts": store.list_accounts(),
         "runs": store.list_runs(20),
         "runs_by_binding": runs_by_binding,
+        "notifications": notifications(store, user_id, 0, False)[:5],
         "schedule_issues": request.app.state.settings.recent_schedule_issues(user_id),
     }
 
@@ -219,9 +221,9 @@ def inspect_user_run(user_id: str, run_id: str, users: UserStore = Depends(user_
 
 
 @router.put("/api/admin/users/{user_id}/access", dependencies=[Depends(admin_user)])
-def set_user_access(user_id: str, form: AccessForm, users: UserStore = Depends(user_store)):
+def set_user_access(user_id: str, form: AccessForm, users: UserStore = Depends(user_store), admin=Depends(admin_user)):
     try:
-        users.set_enabled(user_id, form.enabled)
+        users.set_enabled(user_id, form.enabled, actor=admin.id)
     except KeyError:
         raise HTTPException(404, "找不到可管理的平台用户") from None
     return {"enabled": form.enabled}

@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import logging
 import time
 from pathlib import Path
-from . import protection as guard
+from . import delivery, protection as guard
+from .storage import run_history_start
 from threading import Lock
 
 from apscheduler.schedulers.background import BackgroundScheduler
@@ -37,6 +38,10 @@ class DailyTasks:
         self.pool = ThreadPoolExecutor(max_workers=3)
         self.manual = set()
         self.pressure_since = None
+        self.last_checked = None
+        self.last_scan = None
+        self.last_repair = None
+        self.delivery_worker = None
         self.notifier = ThreadPoolExecutor(max_workers=2)
         self.scheduler = BackgroundScheduler(timezone=BEIJING)
         self.scheduler.add_job(self.tick, "interval", seconds=5, max_instances=1, coalesce=True)
@@ -50,7 +55,7 @@ class DailyTasks:
         self.pool.shutdown(wait=True)
         self.notifier.shutdown(wait=True)
 
-    def run(self, user: User, task_id: str, credential_id: str | None = None, *, scheduled_at=None) -> ExecutionReport:
+    def run(self, user: User, task_id: str, credential_id: str | None = None, *, scheduled_at=None, makeup=False) -> ExecutionReport:
         try:
             task = self.settings.task_for(user, task_id)
         except KeyError as exc:
@@ -73,12 +78,20 @@ class DailyTasks:
                 self.manual.add(key)
             self.active.add(key)
         try:
+            runner = TaskExecutor(self.users.store.for_user(user.id), self.settings.registry)
+            makeup_ids = None
             scheduled_day = None
             if scheduled_at is None:
                 store = self.users.store.for_user(user.id)
                 valid = [c["credential_id"] for c in store.list_credentials(task["module_id"])]
                 if credential_id is not None and credential_id not in valid:
                     raise KeyError(credential_id)
+                if makeup:
+                    eligible = runner.makeup_targets(task_id, credential_id)
+                    if not eligible:
+                        return ExecutionReport(task_id, "skipped", "没有待补签角色")
+                    makeup_ids = set(eligible)
+                    valid = sorted(set(eligible.values()))
                 with store._connection() as db:
                     db.execute("BEGIN IMMEDIATE")
                     if not credential_id and not guard.hit(db, "batch:" + user.id, 1, policy.batch):
@@ -90,11 +103,11 @@ class DailyTasks:
                 scheduled_day = self.settings.claim_due(user.id, task, scheduled_at) if task["scheduled"] else None
                 if scheduled_day is None:
                     raise ScheduleUnavailable(task_id)
-            runner = TaskExecutor(self.users.store.for_user(user.id), self.settings.registry)
             status = "failed"
             try:
-                report = runner.execute_task(task_id, credential_id=credential_id)
-                status = report.status
+                report = runner.execute_task(task_id, credential_id=credential_id, makeup_ids=makeup_ids)
+                status = "partial" if report.status == "failed" and any(
+                    item.status == "success" for item in report.items) else report.status
                 return report
             finally:
                 if scheduled_day is not None:
@@ -144,6 +157,28 @@ class DailyTasks:
 
     def tick(self, now=None):
         now = now or datetime.now(BEIJING)
+        try:
+            self._dispatch(now)
+            if not self.last_repair or now - self.last_repair >= timedelta(minutes=5):
+                with self.lock:
+                    self.settings.repair_runs(now, self.active | self.queued)
+                self.last_repair = now
+            self.last_checked = now
+        finally:
+            self.request_delivery()
+
+    def request_delivery(self):
+        with self.lock:
+            if self.delivery_worker is None or self.delivery_worker.done():
+                self.delivery_worker = self.notifier.submit(self._deliver)
+
+    def _deliver(self):
+        try:
+            delivery.drain(self.users, self.settings)
+        except Exception as exc:
+            LOGGER.warning("通知队列稍后恢复：%s", type(exc).__name__)
+
+    def _dispatch(self, now):
         users = self.users.all_users()
         if not users:
             return
@@ -156,46 +191,67 @@ class DailyTasks:
                     planned = self.settings.last_plan(task, now)
                     candidates.append((module, task, planned))
         if not candidates:
+            self.last_scan = None
             return
         candidates.sort(key=lambda pair: pair[1]["catchup_minutes"])
-        days = {planned.date().isoformat() for _, _, planned in candidates}
-        history = {(user.id, day): self.settings.scheduled_for_day(user.id, day) for day in days for user in users}
+        # 全量检查仅在首次、跨日或间隔较长时进行；常规扫描一次批量读，不按用户重复查库。
+        recover = (not self.last_scan or now.date() != self.last_scan.date()
+                   or now - self.last_scan > timedelta(minutes=10))
+        start = run_history_start(now)
+        with self.users.store._connection() as db:
+            history = {tuple(row) for row in db.execute(
+                "SELECT user_id,task_id,day FROM scheduled_runs WHERE day>=?", (start.date().isoformat(),))}
+            bases = {(r[0],r[1]): r[2] for r in db.execute("SELECT scope,subject,since FROM plan_baselines")}
+            bindings = {}
+            for row in db.execute("SELECT id,owner_id,module_id,created_at FROM credentials WHERE status='active'"):
+                key = (row["owner_id"], row["module_id"])
+                ready = max(row["created_at"], bases.get(("binding", row["id"]), ""))
+                bindings[key] = min(bindings.get(key, ready), ready)
+            paused = {tuple(r) for r in db.execute("SELECT user_id,task_id FROM personal_tasks WHERE enabled=0")}
+        if recover:
+            for module, task, planned in tuple(candidates):
+                prior = planned - timedelta(days=1)
+                while prior >= start:
+                    candidates.append((module, task, prior))
+                    prior -= timedelta(days=1)
+        # 先登记历史缺口，避免当天入队的同名任务挡住之前的日期。
+        candidates.sort(key=lambda entry: now < entry[2] + timedelta(minutes=entry[1]["catchup_minutes"]))
         for module, task, planned in candidates:
             day = planned.date().isoformat()
-            expired = self.settings.due_at(task, now) is None
+            expired = now >= planned + timedelta(minutes=task["catchup_minutes"])
             task_id = task["task_id"]
             for user in users:
                 if user.role != "admin" and (policy.maintenance or module["audience"] == "admin"):
                     continue
-                if task_id in history[user.id, day]:
+                key = (user.id, task_id)
+                mid = task["module_id"]
+                ready = bindings.get((user.id, mid))
+                if (user.id, task_id, day) in history or not ready or key in paused:
                     continue
-                store = self.users.store.for_user(user.id)
-                if not store.list_credentials(task["module_id"]):
+                floor = max(ready, bases.get(("task", task_id), ""), bases.get(("module", mid), ""),
+                            bases.get(("personal", user.id + ":" + task_id), ""),
+                            bases.get(("owner", user.id), ""), bases.get(("permission", user.id + ":" + mid), ""),
+                            bases.get(("maintenance", "all"), "") if user.role != "admin" else "")
+                if planned.astimezone(timezone.utc).isoformat() < floor:  # 跳过最近绑定或启用前的计划
                     continue
                 try:
-                    self.settings.task_for(user, task_id)
+                    current = self.settings.task_for(user, task_id)
                 except KeyError:
                     continue
-                key = (user.id, task_id)
+                if not current["enabled"] or not current["scheduled"] or current["time"] != task["time"]:
+                    continue
                 with self.lock:
-                    if key in self.queued or key in self.active:
+                    if (key in self.queued or key in self.active) and planned == self.settings.last_plan(current, now):
                         continue
                     if not expired:
                         if len(self.queued) >= policy.queue:
                             continue
                         self.queued.add(key)
                 if expired:
-                    try:
-                        current = self.settings.task_for(user, task_id)
-                    except KeyError:
-                        continue
-                    if (current["enabled"] and current["scheduled"] and self.settings.last_plan(current, now) == planned
-                            and store.list_credentials(task["module_id"], created_before=planned.astimezone(timezone.utc).isoformat())
-                            and self.settings.record_missed(user.id, task_id, planned, now)):
-                        report = ExecutionReport(task_id, "missed", "已错过定时执行")
-                        self.notifier.submit(self._notify, user.id, task["name"], day, report)
+                    self.settings.record_missed(user.id, task_id, planned, now)
                 else:
                     self.pool.submit(self._run_scheduled, user, task, day)
+        self.last_scan = now
 
     def _run_scheduled(self, user, task, day):
         task_id = task["task_id"]
@@ -211,25 +267,13 @@ class DailyTasks:
                 return
             if not self.users.store.for_user(user.id).list_credentials(task["module_id"]):
                 return
-            report = self.run(user, task_id, scheduled_at=now)
+            self.run(user, task_id, scheduled_at=now)
         except (ScheduleUnavailable, TaskBusy):
             return
         except Exception as exc:
             LOGGER.error("调度执行失败 %s", type(exc).__name__)
-            report = ExecutionReport(task_id, "failed", "任务运行异常")
+            self.settings.finish_scheduled(user.id, task_id, day, "failed")
         finally:
             with self.lock:
                 self.queued.discard((user.id, task_id))
-        self.notifier.submit(self._notify, user.id, task["name"], day, report)
-
-    def _notify(self, user_id, name, day, report):
-        from backend.notification import notify_personal
-
-        try:
-            if self.users.is_enabled(user_id):
-                status = notify_personal(self.settings, user_id, name, report)
-                if status:
-                    self.settings.set_notification_status(user_id, report.task_id, day, status)
-        except Exception as exc:
-            LOGGER.warning("个人推送失败 %s", type(exc).__name__)
-            self.settings.set_notification_status(user_id, report.task_id, day, "failed")
+        self.request_delivery()
