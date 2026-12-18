@@ -1,5 +1,7 @@
 """平台自助注册、登录与管理员用户管理。"""
 
+from collections.abc import Iterator
+
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field, SecretStr
 
@@ -34,6 +36,11 @@ class AccessForm(BaseModel):
     enabled: bool
 
 
+class DeleteUserForm(BaseModel, extra="forbid"):
+    username: str = Field(min_length=1, max_length=40)
+    binding_count: int = Field(ge=0, strict=True)
+
+
 def user_store(request: Request) -> UserStore:
     users = request.app.state.users
     if users is None:
@@ -41,7 +48,7 @@ def user_store(request: Request) -> UserStore:
     return users
 
 
-def current_user(request: Request, users: UserStore = Depends(user_store)) -> User:
+def current_user(request: Request, users: UserStore = Depends(user_store)) -> Iterator[User]:
     user = users.get_session(request.cookies.get(COOKIE_NAME, ""))
     if user is None:
         raise HTTPException(401, "请登录签到台", headers={"X-Checkin-Session": "expired"})
@@ -49,7 +56,14 @@ def current_user(request: Request, users: UserStore = Depends(user_store)) -> Us
         with users.store._connection() as db:
             if guard.config(db).maintenance:
                 raise HTTPException(503, "平台维护中，请稍后再试")
-    return user
+        if request.method not in {"GET", "HEAD", "OPTIONS"}:
+            with request.app.state.daily.user_write(user.id):
+                # 等待登记时可能已经被删除或退出登录。
+                if users.get_session(request.cookies.get(COOKIE_NAME, "")) != user:
+                    raise HTTPException(401, "请登录签到台", headers={"X-Checkin-Session": "expired"})
+                yield user
+                return
+    yield user
 
 
 def owned_store(request: Request, user: User = Depends(current_user)) -> SQLitePlatformStore:
@@ -227,3 +241,18 @@ def set_user_access(user_id: str, form: AccessForm, users: UserStore = Depends(u
     except KeyError:
         raise HTTPException(404, "找不到可管理的平台用户") from None
     return {"enabled": form.enabled}
+
+
+@router.delete("/api/admin/users/{user_id}")
+def delete_user(user_id: str, form: DeleteUserForm, request: Request, admin: User = Depends(admin_user)):
+    try:
+        request.app.state.daily.delete_user(user_id, actor=admin.id, username=form.username,
+                                            binding_count=form.binding_count)
+    except PermissionError as exc:
+        raise HTTPException(403, str(exc)) from None
+    except KeyError:
+        raise HTTPException(404, "该用户已不存在，请刷新用户列表") from None
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from None
+    request.app.state.clear_pending_logins(user_id)
+    return {"status": "ok"}

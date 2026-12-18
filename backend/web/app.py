@@ -152,12 +152,25 @@ def create_app(
     qr_lock = Lock()
     execution_lock = Lock()
 
+    def clear_pending_logins(user_id: str):
+        # 已提交的删除不因第三方登录服务清理失败而被报告成失败。
+        with qr_lock:
+            for service in (*services.values(), mihoyo_login):
+                cancel = getattr(service, "cancel_owner", None)
+                if cancel:
+                    try:
+                        cancel(user_id)
+                    except Exception as exc:
+                        logging.getLogger(__name__).warning("清理待确认登录失败：%s", type(exc).__name__)
+
+    app.state.clear_pending_logins = clear_pending_logins
+
     app.mount("/assets", StaticFiles(directory=STATIC_DIR), name="assets")
 
     @app.middleware("http")
     async def protect_local_api(request: Request, call_next):
         is_api = request.url.path.startswith("/api/")
-        if is_api and request.method in {"POST", "PUT", "PATCH"}:
+        if is_api and request.method in {"POST", "PUT", "PATCH", "DELETE"}:
             length = request.headers.get("content-length", "")
             if request.headers.get("transfer-encoding") or (length and (
                     len(length) > 6 or not length.isdecimal() or int(length) > 65536)):

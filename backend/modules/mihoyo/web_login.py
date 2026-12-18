@@ -106,6 +106,9 @@ class MiHoYoWebLogin:
         if session and session.id == session_id:
             self.sessions.pop(owner, None)
 
+    def cancel_owner(self, owner_id: str) -> None:
+        self.sessions.pop(owner_id, None)
+
     def _check_idle(self, owner):
         if owner in self.active:
             raise WebLoginError(409, "正在处理登录，请稍候")

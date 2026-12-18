@@ -185,8 +185,18 @@ class PlatformSettings:
         planned = cls.last_plan(task, now)
         return planned if now < planned + timedelta(minutes=task["catchup_minutes"]) else None
 
+    def _can_schedule(self, db, user_id):
+        # 扫描结果可能早于用户删除；在同一写事务中重新确认，避免回写孤立记录。
+        if not self.store.enforce_limits:
+            return True
+        db.execute("BEGIN IMMEDIATE")
+        return db.execute("SELECT 1 FROM platform_users WHERE id=? AND enabled=1",
+                          (user_id,)).fetchone() is not None
+
     def record_missed(self, user_id, task_id, planned, now):
         with self.store._connection() as db:
+            if not self._can_schedule(db, user_id):
+                return False
             inserted = db.execute(
                 "INSERT OR IGNORE INTO scheduled_runs (user_id, task_id, day, planned_at, started_at, status) "
                 "VALUES (?, ?, ?, ?, ?, 'missed')",
@@ -208,6 +218,8 @@ class PlatformSettings:
             return None
         day = planned.date().isoformat()
         with self.store._connection() as db:
+            if not self._can_schedule(db, user_id):
+                return None
             claimed = db.execute(
                 "INSERT OR IGNORE INTO scheduled_runs (user_id, task_id, day, planned_at, started_at, status) "
                 "VALUES (?, ?, ?, ?, ?, 'running')",

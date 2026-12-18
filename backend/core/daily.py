@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 import logging
 import time
@@ -34,6 +36,7 @@ class DailyTasks:
         self.settings = settings
         self.active: set[tuple[str, str]] = set()
         self.queued: set[tuple[str, str]] = set()
+        self.writing = Counter()
         self.lock = Lock()
         self.pool = ThreadPoolExecutor(max_workers=3)
         self.manual = set()
@@ -49,6 +52,25 @@ class DailyTasks:
     def start(self):
         self.scheduler.start()
 
+    @contextmanager
+    def user_write(self, user_id):
+        # 只在登记时持锁，短信、绑定和测试推送等网络请求不阻塞其他用户。
+        with self.lock:
+            self.writing[user_id] += 1
+        try:
+            yield
+        finally:
+            with self.lock:
+                self.writing[user_id] -= 1
+                if not self.writing[user_id]:
+                    del self.writing[user_id]
+
+    def delete_user(self, user_id, *, actor, username, binding_count):
+        with self.lock:
+            if self.writing[user_id] or any(owner == user_id for owner, _ in self.active | self.queued):
+                raise ValueError("该用户有操作或任务正在处理，请稍后再删除")
+            self.users.delete_user(user_id, actor=actor, username=username, binding_count=binding_count)
+
     def shutdown(self):
         if self.scheduler.running:
             self.scheduler.shutdown(wait=True)
@@ -60,7 +82,7 @@ class DailyTasks:
             task = self.settings.task_for(user, task_id)
         except KeyError as exc:
             raise ScheduleUnavailable(task_id) from exc
-        if not task["enabled"] or not self.users.is_enabled(user.id):
+        if not task["enabled"]:
             raise ScheduleUnavailable(task_id)
         key = (user.id, task_id)
         with self.users.store._connection() as db:
@@ -70,6 +92,8 @@ class DailyTasks:
             if scheduled_at is None and guard.count(db, "pause"):
                 raise guard.Limited("暂缓手动执行，定时任务正常运行")
         with self.lock:
+            if not self.users.is_enabled(user.id):
+                raise ScheduleUnavailable(task_id)
             if key in self.active or len(self.active) >= policy.workers:
                 raise TaskBusy
             if scheduled_at is None:

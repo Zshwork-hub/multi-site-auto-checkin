@@ -213,6 +213,7 @@ class UserStore:
     def create_reset(self, user_id: str, *, actor=None) -> str:
         code = secrets.token_urlsafe(24)
         with self.store._connection() as db:
+            db.execute("BEGIN IMMEDIATE")
             if not db.execute("SELECT 1 FROM platform_users WHERE id = ? AND role = 'user'", (user_id,)).fetchone():
                 raise KeyError(user_id)
             if actor:
@@ -298,3 +299,44 @@ class UserStore:
                 delivery.audit(db, actor, "恢复访问" if enabled else "暂停访问", user_id[:8])
             if not enabled:
                 db.execute("DELETE FROM platform_sessions WHERE user_id = ?", (user_id,))
+
+    def delete_user(self, user_id: str, *, actor: str, username: str, binding_count: int) -> None:
+        """一次事务删除平台用户；确认页面过期时不碰任何数据。"""
+        with self.store._connection() as db:
+            db.execute("BEGIN IMMEDIATE")
+            if actor == user_id or not db.execute(
+                "SELECT 1 FROM platform_users WHERE id=? AND role='admin' AND enabled=1", (actor,)
+            ).fetchone():
+                raise PermissionError("只能由管理员删除普通用户")
+            target = db.execute("SELECT username,role FROM platform_users WHERE id=?", (user_id,)).fetchone()
+            if not target:
+                raise KeyError(user_id)
+            if target["role"] != "user":
+                raise PermissionError("不能删除管理员账号")
+            count = db.execute("SELECT COUNT(*) FROM credentials WHERE owner_id=?", (user_id,)).fetchone()[0]
+            if username != target["username"] or binding_count != count:
+                raise ValueError("用户名或绑定数量已变化，请刷新用户详情后重新确认")
+            if db.execute("""
+                SELECT 1 FROM runs WHERE owner_id=? AND status='running'
+                UNION ALL SELECT 1 FROM scheduled_runs WHERE user_id=? AND status='running'
+                UNION ALL SELECT 1 FROM delivery_queue WHERE user_id=? AND state='sending' AND available>?
+                LIMIT 1
+            """, (user_id, user_id, user_id, int(time.time()))).fetchone():
+                raise ValueError("该用户有任务或通知正在处理，请稍后再删除")
+
+            # 先按绑定 ID 清理调度起点，再让外键级联移除角色和运行明细。
+            db.execute("""
+                DELETE FROM plan_baselines
+                WHERE (scope='owner' AND subject=?)
+                   OR (scope IN ('permission','personal') AND instr(subject, ? || ':')=1)
+                   OR (scope='binding' AND subject IN (SELECT id FROM credentials WHERE owner_id=?))
+            """, (user_id, user_id, user_id))
+            for table in ("platform_sessions", "password_resets", "personal_tasks", "personal_notifications",
+                          "notification_tests", "delivery_queue", "scheduled_runs", "onboarding"):
+                db.execute(f"DELETE FROM {table} WHERE user_id=?", (user_id,))
+            db.execute("DELETE FROM module_access WHERE owner=?", (user_id,))
+            db.execute("DELETE FROM runs WHERE owner_id=?", (user_id,))
+            db.execute("DELETE FROM credentials WHERE owner_id=?", (user_id,))
+            db.execute("DELETE FROM platform_users WHERE id=?", (user_id,))
+            # 注册限流计数独立过期，审计记录只留短 ID。
+            delivery.audit(db, actor, "删除平台用户", user_id[:8])

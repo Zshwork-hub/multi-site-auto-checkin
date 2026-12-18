@@ -234,6 +234,11 @@ class MiHoYoQRLoginService:
         if session is not None and session.owner_id == owner_id:
             self._close(session_id)
 
+    def cancel_owner(self, owner_id: str) -> None:
+        for session_id, session in list(self._sessions.items()):
+            if session.owner_id == owner_id:
+                self._close(session_id)
+
     def _cleanup_expired(self, exclude: set[str] | None = None) -> None:
         now = time.time()
         excluded = exclude or set()

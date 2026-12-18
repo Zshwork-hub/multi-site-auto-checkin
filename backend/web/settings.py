@@ -166,6 +166,7 @@ def members(module: str, settings=Depends(settings_store)):
 @router.put("/api/admin/limits/{module}/members/{owner}", dependencies=[Depends(admin_user)])
 def permission(module: str, owner: str, payload: Permission, settings=Depends(settings_store), admin=Depends(admin_user)):
     with settings.store._connection() as db:
+        db.execute("BEGIN IMMEDIATE")
         if not db.execute("""SELECT 1 FROM platform_users, module_audience
                 WHERE id=? AND role='user' AND module_id=?""", (owner, module)).fetchone():
             raise HTTPException(404, "找不到用户或模块")

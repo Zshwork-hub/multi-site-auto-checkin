@@ -1249,13 +1249,96 @@ function adminRow(title, detail, action, status) {
   return entry;
 }
 
+function confirmUserDeletion(user, panel, focusBinding) {
+  const dialog = byId("admin-dialog");
+  const form = node("form", "", "delete-user-form");
+  const input = node("input");
+  input.autocomplete = "off";
+  input.autocapitalize = "off";
+  input.spellcheck = false;
+  input.maxLength = 40;
+  input.setAttribute("aria-describedby", "delete-user-feedback");
+  const feedback = node("p", "", "notice");
+  feedback.id = "delete-user-feedback";
+  feedback.setAttribute("role", "status");
+  const cancel = button("取消", () => {
+    if (panel) dialog.close();
+    else void inspectPlatformUser(user.id, focusBinding);
+  });
+  const remove = button("永久删除", submit, true);
+  remove.className = "delete-confirm";
+  const actions = node("div", "", "actions");
+  actions.append(cancel, remove);
+  function validate() {
+    const matches = input.value === user.username;
+    const wrong = input.value && !user.username.startsWith(input.value);
+    remove.disabled = !matches;
+    input.setAttribute("aria-invalid", String(Boolean(wrong)));
+    notice(feedback, wrong ? "用户名不一致，请核对大小写和符号。" : "", true);
+  }
+  input.addEventListener("input", validate);
+  // 回车只结束输入，必须明确按下删除按钮。
+  form.addEventListener("submit", event => event.preventDefault());
+  async function submit() {
+    if (form.dataset.saving || input.value !== user.username) return;
+    form.dataset.saving = "true";
+    input.disabled = cancel.disabled = remove.disabled = true;
+    remove.textContent = "删除中…";
+    try {
+      await api("/api/admin/users/" + encodeURIComponent(user.id), "DELETE", {
+        username: input.value, binding_count: user.binding_count,
+      });
+    } catch (error) {
+      if (!form.isConnected) return;
+      delete form.dataset.saving;
+      input.disabled = cancel.disabled = false;
+      remove.textContent = "永久删除";
+      input.value = "";
+      notice(feedback, error.message, true);
+      input.focus();
+      return;
+    }
+    if (!platformUser) return;
+    delete form.dataset.saving;
+    if (form.isConnected) dialog.close();
+    const list = byId("admin-users");
+    ++userRequest;
+    ++drawerRequest;
+    if (window.history.state?.pane === list.id) backToList(list);
+    paneStates.delete(list.id);
+    list.replaceChildren();
+    list.classList.remove("single");
+    byId("user-count").textContent = "";
+    // 折叠的通知记录也可能留有旧用户名。
+    byId("admin-operations").replaceChildren();
+    byId("admin-overview").replaceChildren();
+    await refreshAdmin(false);
+    if (!platformUser) return;
+    const status = byId("admin-status");
+    if (status.classList.contains("error")) {
+      notice(status, "用户已删除。列表刷新失败，请点击刷新。", true);
+    } else {
+      notice(status, "已删除用户「" + user.username + "」。");
+    }
+    status.scrollIntoView({block:"nearest"});
+  }
+  const bindings = user.binding_count ? "、" + user.binding_count + " 个绑定" : "";
+  const label = settingField("输入用户名「" + user.username + "」确认", input);
+  form.append(node("p", "将删除平台账号" + bindings + "、个人设置和运行记录，无法恢复。"),
+    node("p", "第三方账号不受影响。", "muted"), label, feedback, actions);
+  adminDialog("删除用户", form);
+  cancel.focus({preventScroll:true});
+}
+
+let drawerRequest = 0;
 async function inspectPlatformUser(id, focusBinding = "", panel = null) {
+  const seq = panel ? null : ++drawerRequest;
   if (panel) {
     panel.append(node("p","正在读取资料…","muted"));
   }
   try {
     const data = await api(`/api/admin/users/${encodeURIComponent(id)}`);
-    if ((panel && !panel.isConnected) || data.user.id !== id) return;
+    if ((panel ? !panel.isConnected : seq !== drawerRequest) || data.user.id !== id) return;
     const taskName = taskId => catalog.flatMap(module => module.tasks).find(task => task.task_id === taskId)?.name || taskId;
     const roleById = new Map(data.accounts.map(role => [role.account_id,role]));
     const runRow = run => {
@@ -1349,9 +1432,11 @@ async function inspectPlatformUser(id, focusBinding = "", panel = null) {
       confirm, feedback, button("返回", () => panel ? byId("admin-dialog").close() : inspectPlatformUser(id)));
     });
     const actions = node("div", "", "actions");
-    actions.append(reset, access);
+    const remove = button("删除用户", () => confirmUserDeletion(data.user, panel, focusBinding));
+    remove.className = "delete-entry";
+    actions.append(reset, access, remove);
     const adminActions = node("details", "", "binding-details");
-    adminActions.append(node("summary", "访问与密码"), actions);
+    adminActions.append(node("summary", "访问、密码与删除"), actions);
     const content = [node("p", data.user.enabled ? "可访问" : "已暂停", "muted"),
       node("p", ["注册", data.user.registered_at ? dateFormat.format(new Date(data.user.registered_at * 1000)) : "无历史时间",
         " · 最近登录", data.user.last_login ? dateFormat.format(new Date(data.user.last_login * 1000)) : "暂无记录"].join(" "), "muted"),
@@ -1371,12 +1456,18 @@ async function inspectPlatformUser(id, focusBinding = "", panel = null) {
     if (panel) {
       if (!panel.isConnected) return;
       panel.replaceChildren(node("p",error.message,"notice error"),button("重试", () => inspectPlatformUser(id,focusBinding,panel)));
-    } else notice(byId("admin-status"), error.message, true);
+    } else if (seq === drawerRequest && platformUser) notice(byId("admin-status"), error.message, true);
   }
 }
 
 let userRequest = 0;
+function clearUserNotice() {
+  const status = byId("admin-status");
+  if (!status.classList.contains("error")) notice(status, "");
+}
+byId("admin-users").addEventListener("click", clearUserNotice);
 async function refreshUsers() {
+  clearUserNotice();
   const seq = ++userRequest;
   const count = byId("user-count");
   const list = byId("admin-users");
@@ -1388,7 +1479,7 @@ async function refreshUsers() {
     const users = allUsers.filter(user => userScope === "issues" ? affected.has(user.id)
       : userScope === "paused" ? !user.enabled : true);
     if (seq !== userRequest) return;
-    count.textContent = users.length ? "共 " + users.length + " 位用户" : "没有匹配的用户，请换个关键词。";
+    count.textContent = users.length ? "共 " + users.length + " 位用户" : "";
     const state = paneState(list.id);
     state.opened = new Set([...list.querySelectorAll("details[open][data-fold]")].map(item => item.dataset.fold));
     const rows = users.map(user => {
@@ -1398,7 +1489,10 @@ async function refreshUsers() {
       return {key:user.id, title:user.username, meta:user.binding_count + " 个绑定 · " + last, badge,
         show(panel) { void inspectPlatformUser(user.id, "",panel); }};
     });
-    renderPanes(list,"用户列表",rows,empty("未找到用户","请调整关键词或筛选条件。"));
+    const noResults = !query && userScope !== "all"
+      ? empty(userScope === "paused" ? "暂无已暂停用户" : "暂无异常用户")
+      : empty("未找到用户", "请调整关键词或筛选条件。");
+    renderPanes(list, "用户列表", rows, noResults);
   } catch (error) {
     if (seq === userRequest) { list.replaceChildren(); count.textContent = error.message; }
   }

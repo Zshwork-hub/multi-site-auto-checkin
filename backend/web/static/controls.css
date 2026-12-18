@@ -58,6 +58,18 @@ main.frame { padding-top: clamp(18px, 3vw, 36px); }
 #admin .entry-content { padding: 20px; }
 #admin-users .binding-details summary { min-height: 44px; padding: 10px 0; }
 #admin-users .binding-details p { margin-block: 6px; }
+.actions .delete-entry { margin-inline-start: auto; color: var(--danger); border-color: transparent; }
+.actions .delete-entry:hover:enabled { background: var(--danger-bg); border-color: transparent; }
+.delete-user-form { display: grid; gap: 10px; overflow-wrap: anywhere; }
+.delete-user-form label { display: grid; gap: 6px; margin: 6px 0 0; }
+.delete-user-form input[aria-invalid=true] { border-color: var(--danger); }
+.delete-user-form .notice { margin: 0; }
+.delete-user-form .actions { justify-content: flex-end; margin-top: 6px; }
+.delete-user-form button { min-width: 96px; }
+.delete-user-form .delete-confirm,
+.delete-user-form .delete-confirm:hover:enabled { background: var(--danger); color: white; border-color: var(--danger); }
+.delete-user-form .delete-confirm { transition: none; }
+.delete-user-form .delete-confirm:disabled { background: #f4f6f2; color: var(--muted); border-color: transparent; opacity: 1; }
 #admin-users .entry-content > details { margin-top: 4px; }
 #admin-users .entry-content > .binding-group { margin: 22px 0 4px; }
 #admin-users .entry-content > p + p { margin-top: 4px; }

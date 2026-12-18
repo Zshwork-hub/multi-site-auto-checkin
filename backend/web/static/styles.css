@@ -14,6 +14,7 @@
   --radius: 16px;
   --control: 44px;
   --inset: clamp(16px, 3vw, 28px);
+  --chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M2 2l4 4 4-4' fill='none' stroke='%234d615a' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
 }
 
 * { box-sizing: border-box; }
@@ -98,6 +99,17 @@ button, select {
   border-radius: 10px;
   background: var(--surface);
   color: inherit;
+}
+/* 保留原生选择和键盘操作；高对比度模式交由系统绘制箭头。 */
+@media (forced-colors: none) {
+  select:not([multiple]):not([size]) {
+    appearance: none;
+    padding-right: 36px;
+    background-image: var(--chevron);
+    background-position: right 12px center;
+    background-repeat: no-repeat;
+    text-overflow: ellipsis;
+  }
 }
 button { cursor: pointer; font-size: 14px; font-weight: 650; }
 button:hover:enabled, button[aria-pressed="true"] { background: var(--soft); border-color: #a1bfaf; }
@@ -298,6 +310,9 @@ dialog::backdrop { background: #172b286b; }
   .toolbar-filters select { flex: 1 1 auto; }
   #login-dialog:has(#mihoyo-verification:not([hidden])) { width: 100%; }
 }
+@media (max-width: 380px) and (forced-colors: none) {
+  #history .history-filters select { padding-inline: 8px 30px; }
+}
 
 /* 共用的标题、操作反馈和进度 */
 .brand { display: inline-flex; align-items: center; gap: 10px; }
@@ -305,7 +320,14 @@ dialog::backdrop { background: #172b286b; }
   content: "✓"; display: grid; place-items: center; width: 32px; height: 32px;
   border-radius: 11px; background: var(--accent); color: white; font-size: 21px;
 }
-.workspace-menu > summary::after { content: "⌄"; margin-left: 5px; }
+.workspace-menu > summary::after {
+  content: "";
+  width: 12px;
+  height: 8px;
+  margin-left: 6px;
+  background: var(--chevron) center no-repeat;
+}
+.workspace-menu[open] > summary::after { transform: rotate(180deg); }
 .workspace-menu[open] > summary { background: var(--soft); border-radius: 9px; }
 .workspace-menu-items { min-width: 140px; top: calc(100% + 5px); }
 .workspace-menu-items > * { justify-content: flex-start; padding-inline: 12px; }
