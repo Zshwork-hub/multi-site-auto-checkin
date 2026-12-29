@@ -40,31 +40,70 @@ docker compose ps
 
 ## 运行检查
 
-- 在「管理台 → 工作台」确认定时服务已开启，留意错过定时、通知失败或资源保护。等待用户更新登录和系统自动重试单独列出。
-- 用户可以在「今日 → 自动签到」核对下次计划，在「记录」按天和执行批次查询。手动补签只处理用户确认的当日角色，原定时记录仍保留。
-- 「运行维护」展示最近检查、队列、通知记录、管理操作和数据库大小。要在登录首页显示备案号，可在部署环境中设置 `PLATFORM_ICP_NUMBER`。
+- 工作台显示「调度在线」和最近成功巡检的北京时间。每 5 秒巡检一次，最近一次报错、调度暂停或超过 60 秒未成功都会提示。配置了定时服务时，`GET /health` 需要至少一次成功巡检才返回 200，启动中或异常时返回 503。关闭定时时只检查 Web 可用性。
+- 「今日定时成功」只统计当天已登记的原计划。它与当前调度状态、补签后的个人结果分别统计。错过定时可从「今日 → 查看异常记录」按天核对。
+- 在「管理台 → 运行维护 → 查看版本」查看当前版本及它在本库启用的时间。点「检查更新」时，服务器查询公开的 GitHub 正式版，缓存 1 分钟。网络失败会显示检查失败。此操作只查版本，实际切换由主机的更新器完成。
+- 「通知记录」区分排队、重试和失败。需要在登录首页显示备案号时设置 `PLATFORM_ICP_NUMBER`。
 
 ## 备份与恢复
 
-在云主机私密目录执行，生成一致的 SQLite 快照。
+### 每日备份
+
+多人服务启动时检查当天备份，之后每 15 分钟检查一次。每个北京时间自然日自动创建一份，调度关闭时也有效。SQLite 在线快照排除会话、重置链接和登录尝试记录，校验完整性及凭据可解密性，再用主密钥加密。恢复库位于数据库旁，默认是 `/app/data/platform.db.recovery.sqlite3`。不要把它、主密钥或任何数据库提交到代码仓库。
+
+| 类型 | 保留上限 | 创建时机 |
+| --- | --- | --- |
+| 自动 | 7 份 | 当天首次检查 |
+| 手动 | 3 份 | 「立即备份」，两次至少间隔 60 秒 |
+| 恢复前 | 2 份 | 改写在线配置前 |
+
+以上均只保留北京时间当天和前六天。过期快照在下次检查时清理。运行记录在主库内也只保留这 7 天，恢复时再次按日期截断。备份状态异常会在工作台提示。为控制小内存主机的开销，数据库超过 64 MiB 或磁盘余量不足时，程序会停止创建新快照。可使用 `python -m backend.backup 目标文件` 在容器内生成一致的 SQLite 副本，另行安全保管。该命令直接复制源库，默认源库含会话等敏感信息。
+
+### 在线恢复配置和记录
+
+1. 在「运行维护 → 管理备份」校验目标快照，核对备份时间、用户数、绑定数和记录数。
+2. 从弹窗进入「平台设置 → 负载与维护」，开启维护模式并保存。等运行任务与通知处理结束，再回到备份列表校验并继续。
+3. 输入页面指定的确认文字和当前管理员密码。系统重新校验会话与快照，在写入前自动备份。如果安全备份失败，当前数据保持原样。
+4. 核对全局时间、定时开关、名额、操作限制和最近 7 天的记录，确认后关闭维护模式。
+
+在线恢复仅补回现有用户缺失的记录，保留后续新记录。账号、密码、绑定、推送码、访问权限、模块范围、个人设置和注册开关均不覆盖。恢复不会重发通知或重新执行历史任务。
+
+### 保存异机副本
+
+本机备份与主库共用数据卷。主机或磁盘损坏时需要异机副本。先在站内创建并校验最新备份，再在私密目录用以下命令导出整份加密恢复库。每次使用新的文件名，复制成功后将文件转存到另一台受信任的设备，并将原 `PLATFORM_MASTER_KEY` 另行保管。
 
 ```sh
 umask 077
-docker compose exec -T checkin python -m backend.backup /tmp/platform-backup.db
-docker compose cp checkin:/tmp/platform-backup.db ./platform-backup.db
-chmod 600 platform-backup.db
-docker compose exec -T checkin rm /tmp/platform-backup.db
+name="vault-$(date -u +%Y%m%dT%H%M%SZ).sqlite3"
+docker compose exec -T checkin python -m backend.backup "/tmp/$name" --database /app/data/platform.db.recovery.sqlite3 &&
+docker compose cp "checkin:/tmp/$name" "./$name" &&
+chmod 600 "./$name" &&
+docker compose exec -T checkin rm "/tmp/$name"
 ```
 
-将备份和主密钥分别保存在离开主机也能取回的私密位置。迁移时复用主密钥，新主机先设 `PLATFORM_SCHEDULER=0`。在空数据卷恢复快照，然后登录核对用户、绑定、调度和历史。
+用户注销或管理员删除用户时，当前恢复库会同步登记该用户随机 ID 的摘要。还原时排除这些用户。已提前导出的异机副本与旧发布快照不会收到后来的删除信息。及时轮换并清理旧副本，跨机恢复前核对删除情况，避免旧资料重新启用。
+
+### 整库恢复演练或迁移
+
+在隔离主机使用相同版本和主密钥，先设 `PLATFORM_SCHEDULER=0`，只允许管理员访问。使用**全新空数据卷**，不要先初始化账号。下例将最近导出的副本命名为 `vault.sqlite3`，用独立的 Compose 项目创建新卷。不要在同一生产主机上让两个项目争用 HTTP 端口。
 
 ```sh
+export COMPOSE_PROJECT_NAME=checkin-restore
 docker compose build
-docker compose run --rm -T checkin python -c 'import shutil, sys; from pathlib import Path; output = Path("/app/data/platform.db").open("xb"); shutil.copyfileobj(sys.stdin.buffer, output); output.close()' < platform-backup.db
+docker compose run --rm --no-deps -T checkin python -c 'import os, shutil, sys; os.umask(0o077); f=open("/app/data/platform.db.recovery.sqlite3","xb"); shutil.copyfileobj(sys.stdin.buffer, f); f.close()' < vault.sqlite3
+docker compose run --rm --no-deps -T checkin python -m backend.restore --archive /app/data/platform.db.recovery.sqlite3
+```
+
+从输出选择仍在保留期内的快照 ID。还原命令拒绝覆盖已有目标，密钥错误或校验失败时不会替换现有数据库。
+
+```sh
+read -r -p '快照 ID ' snapshot
+docker compose run --rm --no-deps -T checkin python -m backend.restore \
+  --archive /app/data/platform.db.recovery.sqlite3 --snapshot "$snapshot" --output /app/data/platform.db
 docker compose up -d
 ```
 
-切换域名和调度时，先停旧实例的调度，再启用新实例的调度。使用原密钥可继续读取已有的站点凭据和推送码。
+整库恢复以备份时点为准，密码和权限也会回到该时点。恢复后强制维护模式，清除旧会话和密码重置链接，取消旧通知，将执行中的任务标记为中断。登录核对管理员、已删除用户、绑定、密码变动、计划及历史，再切换域名。确认旧实例停止调度后再解除维护，并开启新实例的定时服务。
 
 ## 发布新版
 

@@ -155,7 +155,7 @@ function scheduleEditor(module, task) {
     const later = time > beijingClock.format(new Date());
     const message = !enabled.checked ? "定时已关闭，保留所选时间。"
       : module.audience === "paused" ? "模块已暂停，恢复开放后才会执行。"
-      : !schedulerEnabled ? "定时服务未启动，计划暂不执行。"
+      : !schedulerEnabled ? schedulerText()+"，请核对运行状态。"
       : later ? "预计今天 " + time + " 执行。已有今日定时记录的用户，明天执行。"
       : "预计明天 " + time + " 执行。";
     if (preview.textContent !== change + message) preview.replaceChildren(node("strong", change), node("p", message));
@@ -335,7 +335,8 @@ function showProfile(mode = "password") {
       check(f,false);
     }
   });
-  adminDialog("账号与安全", node("p","当前用户 · " + platformUser.username,"muted"), tabs, form);
+  const extra = platformUser.role==="user" ? [actionButton("注销签到台账号",startClosure,"close-account")] : [];
+  adminDialog("账号与安全", node("p","当前用户 · " + platformUser.username,"muted"), tabs, form,...extra);
 }
 
 async function showNotificationSettings() {

@@ -9,5 +9,7 @@ RUN pip install --no-cache-dir -r requirements.txt \
     && mkdir -p /app/data && chown checkin:checkin /app/data
 COPY --chown=checkin:checkin backend backend
 COPY --chown=checkin:checkin signers signers
+ARG CHECKIN_BUILD_VERSION
+ENV CHECKIN_BUILD_VERSION=$CHECKIN_BUILD_VERSION
 USER checkin
 CMD ["python", "-m", "backend.web.server"]

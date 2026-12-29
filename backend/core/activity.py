@@ -1,5 +1,6 @@
 """签到台只读统计：北京时间自然日、整批分页、按用户隔离。"""
 from datetime import datetime, timedelta, timezone
+import json
 
 from .storage import BEIJING, RUN_HISTORY_DAYS, run_history_start
 
@@ -25,8 +26,46 @@ _RUNS = """
 """
 
 
+def _older_scope(bindings, module, day):
+    # 升级前没有当天清单。只核对当日已存在的绑定与角色，后来新增的角色不参与。
+    result = {}
+    for cid, created, aid, discovered in bindings.get(module, ()):
+        if created <= day:
+            result.setdefault(cid, [])
+            if aid and discovered <= day:
+                result[cid].append(aid)
+    return result
+
+
+def _completed_status(rows, plan, targets):
+    """区分原计划与最终结果。漏跑可以补齐，通知不改变签到状态。"""
+    if plan == "running":
+        return "running"
+    if not rows:
+        return plan
+    statuses = {row["status"] for row in rows}
+    if "running" in statuses:
+        return "running"
+    if statuses & {"failed", "partial", "interrupted"}:
+        return "failed"
+    if "success" not in statuses:
+        return "skipped"
+    if statuses != {"success"}:
+        return "partial"
+    completed = {(r["credential_id"], r["account_id"]) for r in rows if r["account_id"]}
+    if targets:
+        successful_bindings = {cid for cid, _ in completed}
+        for cid, accounts in targets.items():
+            if cid not in successful_bindings or any((cid, aid) not in completed for aid in accounts):
+                return "partial"
+    elif plan in {"failed", "interrupted", "missed", "partial"}:
+        # 旧库连角色范围都无法还原时，不能仅凭一条手动记录覆盖定时异常。
+        return "partial"
+    return "success"
+
+
 def week(store):
-    """只统计有证据的日期。通知失败不改变签到结果，最近的补签覆盖同角色的旧结果。"""
+    """七天内每个角色只看最后一次执行。整批发现错误不能被同批的单个成功抵消。"""
     args = _window(store)
     with store._connection() as db:
         db.execute("BEGIN")
@@ -38,25 +77,40 @@ def week(store):
                   PARTITION BY day,task_id,credential_id ORDER BY started_at DESC,id DESC
                 ) AS last_batch FROM scoped
             )
-            SELECT day,task_id,status,count(*) AS n
+            SELECT day,task_id,credential_id,account_id,status
             FROM ranked WHERE pos=1 AND (account_id<>'' OR last_batch=batch)
-            GROUP BY day,task_id,status
         """, args).fetchall()
-        plans = db.execute("""
+        plans = {(r[0], r[1]): r[2] for r in db.execute("""
             SELECT day,task_id,status FROM scheduled_runs
             WHERE user_id=:owner AND day>=:first AND day<:last
-        """, args).fetchall() if store.owner_id else []
-    groups = {}
-    for day, task, status, n in rows:
-        groups.setdefault((day, task), set()).add(status)
-    for day, task, status in plans:
-        states = groups.setdefault((day, task), set())
-        # 漏跑和中断是定时记录，不能仅凭一条手动成功就判定整项自动任务成功。
-        if not states or status in {"running", "missed", "interrupted"}:
-            states.add(status)
+        """, args)} if store.owner_id else {}
+        snapshots = {(day, module): json.loads(payload) for day, module, payload in db.execute("""
+            SELECT day,module_id,targets FROM activity_rosters
+            WHERE owner_id=:owner AND day>=:first AND day<:last
+        """, args)}
+        bindings = {}
+        modules = {}
+        for module, cid, created, aid, discovered in db.execute("""
+            SELECT c.module_id,c.id,date(substr(c.created_at,1,19),'+8 hours'),
+                   a.id,date(substr(a.created_at,1,19),'+8 hours')
+            FROM credentials c LEFT JOIN accounts a ON c.id=a.credential_id AND a.status='active'
+            WHERE c.status='active' AND c.owner_id=:owner
+        """, args):
+            modules[cid] = module
+            bindings.setdefault(module, []).append((cid, created, aid, discovered))
+    grouped = {}
+    for row in rows:
+        grouped.setdefault((row["day"], row["task_id"]), []).append(row)
     days = {}
-    for (day, _), states in groups.items():
-        days.setdefault(day, set()).update(states)
+    for day, task in grouped.keys() | plans.keys():
+        items = grouped.get((day, task), [])
+        module = next((modules[r["credential_id"]] for r in items if r["credential_id"] in modules),
+                      task.split(".", 1)[0])
+        targets = snapshots.get((day, module))
+        if targets is None:
+            targets = _older_scope(bindings, module, day)
+        final = _completed_status(items, plans.get((day, task)), targets)
+        days.setdefault(day, set()).add(final)
     return {day: ("running" if "running" in states else
                   "failed" if states & {"failed", "partial", "missed", "interrupted"} else
                   "success" if states == {"success"} else "skipped") for day, states in days.items()}

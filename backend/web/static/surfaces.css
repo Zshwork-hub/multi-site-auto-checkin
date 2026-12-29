@@ -55,6 +55,16 @@ input::placeholder,textarea::placeholder { color:var(--muted); opacity:.87; }
   .auth-intro { display:none; }
   .auth-panel h1 { font-size:24px; }
 }
+@media(max-width:795px) and (min-height:750px) {
+  #platform-auth { gap:22px; }
+  #platform-auth .auth-intro {
+    display:grid; grid-template-columns:minmax(0,1fr) 31%; align-items:center;
+    padding:0 5px; column-gap:4px;
+  }
+  .auth-intro h2 { font-size:clamp(17px,5.25vw,24px); }
+  .auth-intro p { font-size:clamp(12px,3.25vw,14px); margin-top:2px; }
+  .auth-art { grid-row:1/3; grid-column:2; margin:0; }
+}
 @media(max-width:520px) {
   .auth-panel { padding:23px 20px 21px; }
   #auth-hint { margin-bottom:16px; }
@@ -160,7 +170,20 @@ details>summary:focus-visible { border-radius:6px; }
 #history .batch-list time { margin-right:6px; }
 #history .batch-list .desk-line { padding-block:15px; }
 #history .batch-date { margin-top:22px; }
-#history #personal-schedule-issues { margin-top:12px; }
+#history #personal-schedule-issues { margin-top:16px; }
+#history #personal-schedule-issues[open] {
+  border:1px solid var(--line); background:var(--surface); border-radius:15px; padding:10px 17px;
+}
+#personal-schedule-issue-list .schedule-advice { white-space:pre-line; text-wrap:pretty; }
+#personal-schedule-issues summary { min-height:44px; padding-block:10px; color:var(--amber); }
+#personal-schedule-issue-list .history-row { padding-inline:0; border-top:1px solid var(--line); }
+#personal-schedule-issue-list .history-row button { background:var(--ghost); }
+.history-row-body p:is(.schedule-advice,.delivery-hint) { margin-top:6px; font-size:14px; line-height:1.65; }
+@media(max-width:530px) {
+  #personal-schedule-issue-list .history-row { flex-direction:column; align-items:stretch; }
+  #personal-schedule-issue-list .history-row-body { flex:auto; }
+  #personal-schedule-issue-list .history-row button { align-self:start; padding-inline:15px; }
+}
 .login-methods:not(:has(button:not([hidden]))) { display:none; }
 .qr-panel { padding:20px; background:linear-gradient(120deg,var(--hero),var(--hero-end)); }
 .qr-panel button { margin-top:14px; }
@@ -206,4 +229,79 @@ details>summary:focus-visible { border-radius:6px; }
 @media(prefers-reduced-motion:no-preference) {
   dialog[open] { animation:sheet-in .14s ease-out; }
   @keyframes sheet-in { from { opacity:.55; transform:translateY(8px); } }
+}
+
+/* 运行维护以列表展示最常用的两项操作，其余诊断按需展开。 */
+#service-status.heartbeat { gap:6px; }
+.heartbeat .desk-icon { width:19px; height:19px; }
+.heartbeat-time { color:var(--muted); font-variant-numeric:tabular-nums; font-weight:500; }
+.heartbeat-time::before { content:"·"; padding-right:6px; }
+.schedule-breakdown { display:none; }
+@media(max-width:760px) {
+  .schedule-breakdown {
+    display:block; grid-column:1/-1; color:var(--muted); font-size:13px; line-height:1.55;
+    margin:10px 15px 0; padding:9px 0 0; text-align:center; border-top:1px solid var(--line);
+  }
+  #admin .metrics .metric:first-child span:first-child { font-size:clamp(12px,3.4vw,13px); }
+}
+@media(max-width:360px) {
+  .heartbeat-time { display:none; }
+  .mobile-tasks button { padding:7px 9px; gap:2px; }
+  .task-name strong { font-size:13px; }
+  .mobile-tasks button>.desk-icon { width:16px; }
+}
+.issue-list .issue-count {
+  display:inline-flex; align-items:center; min-height:26px; padding:2px 10px;
+  border-radius:20px; font-size:13px; font-weight:650; color:var(--muted); background:var(--ghost);
+}
+.issue-list.priority .issue-count { background:var(--surface); color:var(--amber); }
+#admin-overview .issue-list .box-heading { justify-content:flex-start; gap:10px; }
+#admin-overview .issue-list .line-copy strong { font-weight:650; }
+.issue-list .desk-line>button { min-width:82px; }
+.issue-list:not(.priority) .desk-line>button { background:var(--ghost); }
+.issue-list:not(.priority) .desk-line>button:hover { background:var(--soft); }
+#admin-operations { padding-block:8px 14px; }
+#admin-operations .maintenance-lines+.desk-line { border-top:1px solid var(--line); }
+.maintenance-lines .desk-line button { flex:none; }
+.release-status { display:inline-block; }
+.release-status::before { content:" · "; white-space:pre; }
+.maintenance-lines .line-copy span,.user-dates dd { font-variant-numeric:tabular-nums; }
+#admin-dialog-body .version-signal { padding-top:0; }
+#admin-dialog-body .version-signal+dl { margin:0; }
+#admin-dialog-body>.primary { width:100%; }
+.vault-heading { display:flex; align-items:center; justify-content:space-between; gap:6px; }
+.archive-list { max-height:43dvh; overflow:auto; overscroll-behavior:contain; }
+.archive-list .desk-line { padding:12px 0; }
+.archive-list .line-copy strong { font-size:15px; }
+#admin-dialog-body>.user-dates,.entry-content>.user-dates { padding:3px 14px; background:var(--ghost); border-radius:12px; }
+.user-dates :is(dt,dd) { padding-block:8px; }
+.user-dates dd { white-space:nowrap; }
+#admin-dialog-body .close-account { min-height:44px; color:var(--danger); background:none; border-color:transparent; font-weight:500; }
+
+#admin-dialog-body .close-account:hover { background:var(--danger-bg); }
+.sensitive-confirm { display:grid; gap:8px; }
+.sensitive-confirm label { margin-top:8px; }
+.sensitive-confirm input[aria-invalid=true] { border-color:var(--danger); }
+.sensitive-note { padding:14px 16px; border-radius:12px; background:var(--danger-bg); }
+.sensitive-note strong { color:var(--danger); }
+.sensitive-note p { font-size:14px; line-height:1.65; margin:6px 0 0; }
+.sensitive-confirm .actions { margin-top:12px; display:flex; justify-content:flex-end; gap:10px; }
+.sensitive-confirm .actions button { min-width:100px; }
+.sensitive-confirm .danger-confirm { background:#a23832; color:#fff; border-color:transparent; }
+.sensitive-confirm .danger-confirm:hover:enabled { background:#812820; }
+@media(max-width:540px) {
+  .sensitive-confirm .actions button { flex:1; min-width:0; }
+  .sensitive-note { padding:12px 14px; }
+  .archive-list { max-height:none; }
+  .maintenance-lines .desk-line { gap:9px; }
+  .maintenance-lines .release-status { display:block; }
+  .release-status::before { content:none; }
+  .archive-list .line-copy strong { font-size:14px; }
+  #admin-operations .line-copy span { line-height:1.55; }
+  #admin-overview .issue-list .desk-line button { min-width:0; padding-inline:11px; }
+  .user-dates :is(dt,dd) { font-size:13px; }
+}
+@media(max-width:355px) {
+  .maintenance-lines .desk-pict { display:none; }
+  .user-dates dd { white-space:normal; }
 }

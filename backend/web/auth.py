@@ -36,6 +36,12 @@ class AccessForm(BaseModel):
     enabled: bool
 
 
+class CloseAccountForm(BaseModel, extra="forbid"):
+    username: str = Field(min_length=1, max_length=40)
+    current_password: SecretStr = Field(min_length=1, max_length=128)
+    binding_count: int = Field(ge=0, strict=True)
+
+
 class DeleteUserForm(BaseModel, extra="forbid"):
     username: str = Field(min_length=1, max_length=40)
     binding_count: int = Field(ge=0, strict=True)
@@ -153,6 +159,22 @@ def update_profile(form: ProfileForm, response: Response, user: User = Depends(c
                              form.new_password.get_secret_value() if form.new_password is not None else None)
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
+    response.delete_cookie(COOKIE_NAME)
+    return {"status": "ok"}
+
+
+@router.delete("/api/auth/me", dependencies=[Depends(limit_auth)])
+def close_account(form: CloseAccountForm, request: Request, response: Response, user=Depends(current_user)):
+    if user.role != "user":
+        raise HTTPException(403, "管理员不能自助注销")
+    try:
+        request.app.state.daily.close_account(user, form.current_password.get_secret_value(), form.username,
+                                              form.binding_count, request.cookies.get(COOKIE_NAME, ""))
+    except PermissionError as exc:
+        raise HTTPException(403, str(exc)) from None
+    except (KeyError, ValueError) as exc:
+        raise HTTPException(409, str(exc) if isinstance(exc, ValueError) else "账号状态已变化") from None
+    request.app.state.clear_pending_logins(user.id)
     response.delete_cookie(COOKIE_NAME)
     return {"status": "ok"}
 

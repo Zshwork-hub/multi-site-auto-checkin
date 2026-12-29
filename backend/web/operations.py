@@ -15,7 +15,8 @@ def start():
 def notifications(store, user_id, offset, failed):
     with store._connection() as db:
         rows = db.execute("""
-            SELECT q.task_id,q.day,q.result,q.updated,q.state,q.attempts,u.username,q.user_id
+            SELECT q.task_id,q.day,q.result,q.updated,q.state,q.attempts,u.username,q.user_id,
+               CASE WHEN q.state='retry' THEN q.available END AS retry_at
             FROM delivery_queue q JOIN platform_users u ON u.id=q.user_id
             WHERE q.day>=? AND (? IS NULL OR q.user_id=?)
             AND (?=0 OR q.state IN ('failed','retry'))
@@ -83,7 +84,7 @@ def overview_details(db, daily, modules):
     # 工作台只看仍需处理的异常；历史失败保留在原记录中。
     issues = []
     rows = db.execute("""
-        SELECT s.user_id,u.username,s.task_id,s.status,s.notification_status,s.started_at,
+        SELECT s.user_id,u.username,s.task_id,s.status,s.notification_status,s.started_at,s.planned_at,
                q.state AS delivery_state
         FROM scheduled_runs s JOIN platform_users u ON u.id=s.user_id
         LEFT JOIN delivery_queue q ON (q.user_id,q.task_id,q.day)=(s.user_id,s.task_id,s.day)
@@ -133,7 +134,7 @@ def overview_details(db, daily, modules):
         issues.append(dict(row))
     store = daily.users.store
     return {
-        "issues": issues, "plans": plan, "checked": daily.last_checked,
+        "issues": issues, "plans": plan, "checked": daily.last_checked, "scheduler_state": daily.scheduler_health(),
         "pruned": store.last_pruned, "db_bytes": store.database_path.stat().st_size,
         "run_count": db.execute("SELECT COUNT(*) FROM runs WHERE started_at>=?",
                                 (start().astimezone(timezone.utc).isoformat(),)).fetchone()[0],

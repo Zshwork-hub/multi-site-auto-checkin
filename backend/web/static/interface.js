@@ -25,6 +25,8 @@ const symbols = {
   bell:"M18 9c0-8-12-8-12 0v4l-2 4h16l-2-4ZM10 20q2 3 4 0",
   filters:"M3 7h4m4 0h10M3 17h10m4 0h4M7 4v6h4V4zM13 14v6h4v-6z",
   phone:"M6 2h12v20H6zM11 18h2",lock:"M5 10h14v11H5zM8 10V7a4 4 0 1 1 8 0v3m-4 4v3",
+  archive:"M4 8v12h16V8M3 4h18v4H3zM9 12h6",
+  layers:"M3 7l9-5 9 5-9 5zM3 12l9 5 9-5M3 17l9 5 9-5",
   book:"M5 3h14v18H5ZM9 8h6m-6 4h6m-6 4h3",pulse:"M2 12h4l4-8 4 16 4-8h4",
   logout:"M11 3H4v18h7m-1-9h11m-5-5 5 5-5 5",folder:"M3 5h7l2 2h9v12H3Z",
 };
@@ -252,8 +254,9 @@ function initializeInterface() {
   byId("privacy-button").onclick = byId("privacy-setting").onclick = togglePrivacy;
   byId("guest-theme").onclick = byId("theme-button").onclick = ()=>adminDialog("外观设置",themeControls(),node("p","偏好仅在本机保存。","muted"));
   byId("recent-changes").onclick = ()=>adminDialog("最近更新",
-    node("h3","签到台新版"),node("p","加入七日周历、账号排序、分批记录、隐私模式和深浅色切换。"),
-    node("h3","管理台"),node("p","优先展示需要管理员处理的问题，将个人异常和通知重试分开。"));
+    node("h3","七日周历"),node("p","按账号和角色核对完成情况。漏跑后全部补齐，周历会更新为已完成。"),
+    node("h3","账号与安全"),node("p","普通用户可自行注销签到台账号，清除绑定和个人记录。"),
+    ...(platformUser.role==="admin" ? [node("h3","运行维护"),node("p","查看巡检状态、检查版本，校验和恢复加密备份。")] : []));
   byId("install-help").onclick = ()=>adminDialog("添加到主屏幕",
     node("p","在手机浏览器打开签到台，使用分享或浏览器菜单中的「添加到主屏幕」或「安装应用」。"),
     node("p","签到任务在服务器执行。主屏幕入口需要联网查看，不保存离线账号数据。","muted"));

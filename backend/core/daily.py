@@ -14,6 +14,7 @@ from .storage import run_history_start
 from threading import Lock
 
 from apscheduler.schedulers.background import BackgroundScheduler
+from apscheduler.schedulers.base import STATE_RUNNING
 
 from .executor import ExecutionReport, TaskExecutor
 from .settings import BEIJING, PlatformSettings
@@ -46,6 +47,9 @@ class DailyTasks:
         self.manual = set()
         self.pressure_since = None
         self.last_checked = None
+        self._started_at = self._heartbeat = None
+        self._check_failed = False
+        self._checking = self._restoring = False
         self.last_scan = None
         self.last_repair = None
         self.delivery_worker = None
@@ -54,7 +58,19 @@ class DailyTasks:
         self.scheduler.add_job(self.tick, "interval", seconds=5, max_instances=1, coalesce=True)
 
     def start(self):
+        self._started_at = time.monotonic()
         self.scheduler.start()
+
+    def scheduler_health(self):
+        """用单调时钟判断心跳，避免墙上时钟校正时误报。"""
+        if self.scheduler.state != STATE_RUNNING:
+            return "stopped"
+        since = self._heartbeat if self._heartbeat is not None else self._started_at
+        if since is not None and time.monotonic() - since > 60:
+            return "stale"
+        if self._check_failed:
+            return "error"
+        return "healthy" if self._heartbeat is not None else "starting"
 
     @contextmanager
     def user_write(self, user_id):
@@ -74,6 +90,27 @@ class DailyTasks:
             if self.writing[user_id] or any(owner == user_id for owner, _ in self.active | self.queued):
                 raise ValueError("该用户有操作或任务正在处理，请稍后再删除")
             self.users.delete_user(user_id, actor=actor, username=username, binding_count=binding_count)
+
+    def close_account(self, user, password, username, binding_count, token):
+        digest = self.users.verify_current(user, password)
+        with self.lock:
+            # 当前 DELETE 自身也经过 user_write 登记。
+            if self.writing[user.id] > 1 or any(owner == user.id for owner, _ in self.active | self.queued):
+                raise ValueError("当前账号有操作或任务正在进行，请稍后再试")
+            self.users.erase_self(user, username, binding_count, digest, token)
+
+    @contextmanager
+    def recovery_window(self):
+        with self.lock:
+            if (self._restoring or self._checking or self.active or self.queued or self.writing
+                    or (self.delivery_worker and not self.delivery_worker.done())):
+                raise ValueError("当前有操作、任务或通知进行中，请稍后再试")
+            self._restoring = True
+        try:
+            yield
+        finally:
+            with self.lock:
+                self._restoring = False
 
     def shutdown(self):
         if self.scheduler.running:
@@ -97,7 +134,7 @@ class DailyTasks:
             if scheduled_at is None and guard.count(db, "pause"):
                 raise guard.Limited("暂缓手动执行，定时任务正常运行")
         with self.lock:
-            if not self.users.is_enabled(user.id):
+            if self._restoring or not self.users.is_enabled(user.id):
                 raise ScheduleUnavailable(task_id)
             if key in self.active or len(self.active) >= policy.workers:
                 raise TaskBusy
@@ -190,6 +227,10 @@ class DailyTasks:
 
     def tick(self, now=None):
         now = now or datetime.now(BEIJING)
+        with self.lock:
+            if self._restoring:
+                return
+            self._checking = True
         try:
             self._dispatch(now)
             if not self.last_repair or now - self.last_repair >= timedelta(minutes=5):
@@ -197,12 +238,19 @@ class DailyTasks:
                     self.settings.repair_runs(now, self.active | self.queued)
                 self.last_repair = now
             self.last_checked = now
+            self._heartbeat = time.monotonic()
+            self._check_failed = False
+        except Exception:
+            self._check_failed = True
+            raise
         finally:
+            with self.lock:
+                self._checking = False
             self.request_delivery()
 
     def request_delivery(self):
         with self.lock:
-            if self.delivery_worker is None or self.delivery_worker.done():
+            if not self._restoring and (self.delivery_worker is None or self.delivery_worker.done()):
                 self.delivery_worker = self.notifier.submit(self._deliver)
 
     def _deliver(self):

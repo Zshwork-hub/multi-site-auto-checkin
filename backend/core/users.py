@@ -117,6 +117,7 @@ class UserStore:
             # 单用户数据库中的历史和绑定归首次初始化的管理员。
             db.execute("UPDATE credentials SET owner_id = ? WHERE owner_id = ''", (user.id,))
             db.execute("UPDATE runs SET owner_id = ? WHERE owner_id = ''", (user.id,))
+            db.execute("UPDATE activity_rosters SET owner_id = ? WHERE owner_id = ''", (user.id,))
         return user
 
     @staticmethod
@@ -300,11 +301,41 @@ class UserStore:
             if not enabled:
                 db.execute("DELETE FROM platform_sessions WHERE user_id = ?", (user_id,))
 
-    def delete_user(self, user_id: str, *, actor: str, username: str, binding_count: int) -> None:
-        """一次事务删除平台用户；确认页面过期时不碰任何数据。"""
+    def verify_current(self, user: User, password: str) -> bytes:
+        """在进入写事务前验证一次管理员或普通用户的当前密码。"""
         with self.store._connection() as db:
+            row = db.execute("SELECT salt,password_hash FROM platform_users WHERE id=? AND enabled=1",
+                             (user.id,)).fetchone()
+        if not row or not hmac.compare_digest(_password_hash(password, row["salt"]), row["password_hash"]):
+            raise PermissionError("当前密码不正确")
+        return row["password_hash"]
+
+    @staticmethod
+    def verify_session_in(db, user_id, digest, token):
+        # 密码验证后可能已退出、改密或被停用。操作必须仍属于刚才验证的会话。
+        active = db.execute("""
+            SELECT 1 FROM platform_sessions s JOIN platform_users u ON u.id=s.user_id
+            WHERE s.user_id=? AND s.token_hash=? AND s.expires_at>? AND u.enabled=1 AND u.password_hash=?
+        """, (user_id, _digest(token), int(time.time()), digest)).fetchone()
+        if not active:
+            raise PermissionError("账号状态已变化，请重新登录")
+
+    def delete_user(self, user_id: str, *, actor: str, username: str, binding_count: int) -> None:
+        self._remove(user_id, username, binding_count, actor=actor)
+
+    def erase_self(self, user, username, binding_count, digest, token):
+        if user.role != "user":
+            raise PermissionError("管理员不能自助注销")
+        self._remove(user.id, username, binding_count, verified=(digest, token))
+
+    def _remove(self, user_id, username, binding_count, *, actor=None, verified=None):
+        from .recovery import remember_erasure
+        with self.store.archive_lock, self.store._connection() as db:
+            db.execute("PRAGMA secure_delete=ON")
             db.execute("BEGIN IMMEDIATE")
-            if actor == user_id or not db.execute(
+            if verified is not None:
+                self.verify_session_in(db, user_id, *verified)
+            elif actor == user_id or not db.execute(
                 "SELECT 1 FROM platform_users WHERE id=? AND role='admin' AND enabled=1", (actor,)
             ).fetchone():
                 raise PermissionError("只能由管理员删除普通用户")
@@ -323,20 +354,35 @@ class UserStore:
                 LIMIT 1
             """, (user_id, user_id, user_id, int(time.time()))).fetchone():
                 raise ValueError("该用户有任务或通知正在处理，请稍后再删除")
+            remember_erasure(db, self.store.database_path, user_id)
+            erase_user_rows(db, user_id)
+            if verified is not None:
+                delivery.audit(db, "", "用户自行注销")
+            else:
+                delivery.audit(db, actor, "删除平台用户", user_id[:8])
 
-            # 先按绑定 ID 清理调度起点，再让外键级联移除角色和运行明细。
-            db.execute("""
-                DELETE FROM plan_baselines
-                WHERE (scope='owner' AND subject=?)
-                   OR (scope IN ('permission','personal') AND instr(subject, ? || ':')=1)
-                   OR (scope='binding' AND subject IN (SELECT id FROM credentials WHERE owner_id=?))
-            """, (user_id, user_id, user_id))
-            for table in ("platform_sessions", "password_resets", "personal_tasks", "personal_notifications",
-                          "notification_tests", "delivery_queue", "scheduled_runs", "onboarding"):
-                db.execute(f"DELETE FROM {table} WHERE user_id=?", (user_id,))
-            db.execute("DELETE FROM module_access WHERE owner=?", (user_id,))
-            db.execute("DELETE FROM runs WHERE owner_id=?", (user_id,))
-            db.execute("DELETE FROM credentials WHERE owner_id=?", (user_id,))
-            db.execute("DELETE FROM platform_users WHERE id=?", (user_id,))
-            # 注册限流计数独立过期，审计记录只留短 ID。
-            delivery.audit(db, actor, "删除平台用户", user_id[:8])
+
+def erase_user_rows(db, user_id):
+    # 先按绑定 ID 清理调度起点，再让外键级联移除角色和运行明细。
+    db.execute("""
+        DELETE FROM plan_baselines
+        WHERE (scope='owner' AND subject=?)
+           OR (scope IN ('permission','personal') AND instr(subject, ? || ':')=1)
+           OR (scope='binding' AND subject IN (SELECT id FROM credentials WHERE owner_id=?))
+    """, (user_id, user_id, user_id))
+    for table in ("platform_sessions", "password_resets", "personal_tasks", "personal_notifications",
+                  "notification_tests", "delivery_queue", "scheduled_runs", "onboarding"):
+        db.execute(f"DELETE FROM {table} WHERE user_id=?", (user_id,))
+    # 清掉用户与绑定维度的操作间隔，保留平台/网络级反滥用计数。
+    db.execute("""
+        DELETE FROM guard_counts WHERE key IN ('batch:'||:id,'qr:'||:id,'binding:'||:id,
+            'sync-user:'||:id,'sender:'||:id,'push:'||:id)
+            OR instr(key,'sync:'||:id||':')=1
+            OR (key LIKE 'manual:%' AND EXISTS (
+                SELECT 1 FROM credentials c WHERE c.owner_id=:id AND instr(key,'manual:'||c.id||':')=1))
+    """, {"id": user_id})
+    db.execute("DELETE FROM module_access WHERE owner=?", (user_id,))
+    db.execute("DELETE FROM activity_rosters WHERE owner_id=?", (user_id,))
+    db.execute("DELETE FROM runs WHERE owner_id=?", (user_id,))
+    db.execute("DELETE FROM credentials WHERE owner_id=?", (user_id,))
+    db.execute("DELETE FROM platform_users WHERE id=?", (user_id,))

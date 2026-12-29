@@ -356,12 +356,27 @@ async function loadToday(request = workspaceRequest) {
   renderAccounts();
 }
 
-function scheduleIssueRow(issue) {
-  const task = catalog.flatMap(module => module.tasks).find(task => task.task_id === issue.task_id);
-  const detail = [dateFormat.format(new Date(issue.planned_at)), statusLabels[issue.status],
+function scheduleIssueRow(issue, personal=false) {
+  const module = catalog.find(m=>m.tasks.some(t=>t.task_id===issue.task_id));
+  const task = module?.tasks.find(t=>t.task_id===issue.task_id);
+  const scheduled = new Date(issue.planned_at);
+  const detail = [dateFormat.format(scheduled),statusLabels[issue.status],
     issue.notification_status !== "failed" ? "" : ["retry","sending"].includes(issue.delivery_state)
       ? "微信通知自动重试中" : "微信通知发送失败"].filter(Boolean).join(" · ");
-  return adminRow(task?.name || issue.task_id, detail);
+  const entry = adminRow(task?.name || issue.task_id, detail);
+  if (issue.status==="missed") {
+    const current = personal===true && task?.enabled && module?.audience!=="paused" && beijingDay(scheduled)===beijingDay();
+    const action = task?.supports_makeup ? "补签" : "运行此账号";
+    const note = current ? "已过自动补跑时间，请先核对站点。\n仍未完成时，选好账号点「"+action+"」。"
+      : "已过自动补跑时间，请结合当日手动记录核对结果。";
+    entry.querySelector(".history-row-body").append(node("p",note,"schedule-advice"));
+    if (current) {
+      const jump = actionButton("选择账号补跑",()=>openAccounts(module,task),"subtle-button");
+      jump.append(icon("right"));
+      entry.append(jump);
+    }
+  }
+  return entry;
 }
 
 let recentIssues = [];
@@ -373,9 +388,14 @@ function renderScheduleIssues() {
   // 定时记录按用户和任务产生，无法归属单一绑定账号。
   const matches = byId("history-account").value ? [] : recentIssues.filter(issue =>
     (!task || issue.task_id === task) && (!day || day === beijingDay(new Date(issue.planned_at))));
-  byId("personal-schedule-issue-list").replaceChildren(...matches.map(scheduleIssueRow));
+  byId("personal-schedule-issue-list").replaceChildren(...matches.map(row=>scheduleIssueRow(row,true)));
   details.hidden = !matches.length;
-  details.firstElementChild.textContent = `定时与通知异常历史（${matches.length}）`;
+  const noBatches = !visibleRuns.length && matches.length>0;
+  const placeholder = history.querySelector(".no-batches");
+  if (placeholder) placeholder.hidden = noBatches;
+  details.open = noBatches || Boolean(day && task && matches.length);
+  const onlyMissed = noBatches && matches.every(row=>row.status==="missed") && !byId("history-failed").checked;
+  details.firstElementChild.textContent = (onlyMissed ? "定时未执行" : "定时与通知异常历史")+"（"+matches.length+"）";
 }
 
 async function loadScheduleIssues() {
@@ -758,7 +778,7 @@ function expireSession(reason = "expired") {
     location.reload();
     return;
   }
-  location.replace(location.pathname + (reason === "expired" ? "?expired=1" : reason === "updated" ? "?updated=1" : ""));
+  location.replace(location.pathname + ({expired:"?expired=1", updated:"?updated=1", closed:"?closed=1"}[reason] || ""));
 }
 
 let checkingSession = false;
@@ -785,6 +805,8 @@ document.addEventListener("visibilitychange", () => {
   if (!document.hidden) void verifySession().then(() => refreshVisible(true));
 });
 window.setInterval(verifySession, 60000);
+window.setInterval(refreshWorkbench, 30000);
+document.addEventListener("visibilitychange",()=>{ if (!document.hidden) void refreshWorkbench(); });
 window.setInterval(() => void refreshVisible(), 10000);
 byId("refresh-today").onclick = () => refreshVisible(true);
 let registration = false;
@@ -941,7 +963,7 @@ async function initializePlatform() {
   try {
     const mode = await api("/api/platform");
     platformRequiresLogin = mode.login_required;
-    schedulerEnabled = mode.scheduler_enabled;
+    setScheduler(mode);
     if (window.history.state?.pane) {
       // 整页重新加载后，不用新的第一项代替原来选中的对象。
       window.history.replaceState(null, "");
@@ -954,7 +976,10 @@ async function initializePlatform() {
         if (error.status !== 401) throw error;
         byId("platform-auth").hidden = false;
         setAuthMode(false);
-        if (location.search === "?updated=1") {
+        if (location.search === "?closed=1") {
+          window.history.replaceState(null, "", location.pathname);
+          notice(byId("auth-status"), "签到台账号已注销，所有设备均已退出。");
+        } else if (location.search === "?updated=1") {
           window.history.replaceState(null, "", location.pathname);
           notice(byId("auth-status"), "账号信息已更新，请使用最新的用户名和密码重新登录。");
         } else if (location.search === "?expired=1") {
@@ -1141,7 +1166,7 @@ async function inspectPlatformUser(id, focusBinding = "", panel = null) {
     const diagnostics = node("details", "", "binding-details");
     diagnostics.append(node("summary", "定时与通知异常"));
     if (!data.schedule_issues.length) diagnostics.append(node("p", "最近 7 天无定时或通知异常。", "muted"));
-    diagnostics.append(...data.schedule_issues.map(scheduleIssueRow));
+    diagnostics.append(...data.schedule_issues.map(row=>scheduleIssueRow(row)));
     const notifications = fold("最近通知", (data.notifications || []).length
       ? data.notifications.map(r => adminRow(taskLabel(r.task_id), stamp(r.updated * 1000) + " · " + deliveryLabels[r.state]))
       : [node("p", "最近 7 天暂无定时通知。", "muted")]);
@@ -1192,9 +1217,11 @@ async function inspectPlatformUser(id, focusBinding = "", panel = null) {
     actions.append(reset, access, remove);
     const adminActions = node("details", "", "binding-details");
     adminActions.append(node("summary", "访问、密码与删除"), actions);
-    const content = [node("p", data.user.enabled ? "可访问" : "已暂停", "muted"),
-      node("p", ["注册", data.user.registered_at ? dateFormat.format(new Date(data.user.registered_at * 1000)) : "无历史时间",
-        " · 最近登录", data.user.last_login ? dateFormat.format(new Date(data.user.last_login * 1000)) : "暂无记录"].join(" "), "muted"),
+    const identity = facts(["访问状态",data.user.enabled ? "可访问" : "已暂停"],
+      ["注册时间",data.user.registered_at ? localTime(data.user.registered_at) : "无历史时间"],
+      ["最近登录",data.user.last_login ? localTime(data.user.last_login) : "暂无记录"]);
+    identity.classList.add("user-dates");
+    const content = [identity,
       ...(bindings.length ? bindings : [node("p", "暂无绑定账号", "muted")]), diagnostics, notifications,
       ...(unboundRuns.length ? [olderDetails] : []), ...(data.user.role === "user" ? [privateView ? node("p","关闭隐私模式后可管理访问、密码与删除。","muted") : adminActions] : [])];
     if (panel) {
@@ -1267,17 +1294,25 @@ async function refreshAdmin(reloadCatalog = true) {
   refresh.disabled = true;
   refresh.setAttribute("aria-busy", "true");
   try {
-    const [limits, mode] = await Promise.all([api("/api/admin/protection"), api("/api/platform"),
-      reloadCatalog ? loadCatalog() : null]);
+    const [limits, mode, info] = await Promise.all([
+      api("/api/admin/protection"), api("/api/platform"), api("/api/admin/maintenance").catch(()=>null),
+      reloadCatalog ? loadCatalog() : null
+    ]);
     if (id !== adminRequest || !platformUser || editing()) return;
-    schedulerEnabled = mode.scheduler_enabled;
+    setScheduler(mode);
+    limits.maintenanceInfo = info;
     protection = limits;
     renderProtection(limits);
     renderSchedules();
     if (!byId("admin-users-panel").hidden) await refreshUsers();
     notice(byId("admin-status"), "");
   } catch (error) {
-    notice(byId("admin-status"), error.message, true);
+    if (id===adminRequest && platformUser?.role==="admin") {
+      schedulerState="unknown";
+      schedulerEnabled=false;
+      drawHeartbeat();
+      notice(byId("admin-status"), error.message, true);
+    }
   } finally {
     if (id === adminRequest) {
       refresh.disabled = false;
@@ -1594,8 +1629,9 @@ function renderOperations(data) {
   const logs = previous.slice(0,2);
   for (const log of logs) if (log.open) void log.querySelector(".log-viewer")?.refresh();
   root.replaceChildren(node("h2", "运行维护"),
-    adminRow("定时服务 · " + (schedulerEnabled ? "运行中" : "未启动"), "最近检查 " + stamp(data.checked)),
-    adminRow("当前任务", data.active + " 个执行中 · " + data.queued + " 个排队中 · " + data.pending_push + " 条通知待处理"),
+    maintenanceBox(data),
+    deskLine(schedulerText(),"最近成功巡检 · " + stamp(data.checked),null,pict("pulse",schedulerEnabled?"":"orange")),
+    deskLine("任务队列",data.active + " 个执行中 · " + data.queued + " 个排队中 · " + data.pending_push + " 条通知排队或发送中",null,pict("clock","blue")),
     logs[0] || auditFold("通知记录", "/api/admin/notifications", "admin"),
     logs[1] || auditFold("管理员操作 · 最近 7 天", "/api/admin/actions", "audit"),
     fold("数据维护 · " + mb + " MB", [adminRow("最近 7 天 · " + data.run_count + " 条运行记录", "最近清理 " + stamp(data.pruned))]),
@@ -1629,12 +1665,15 @@ topButton.addEventListener("click", () => {
 window.addEventListener("beforeunload", event => {
   if (document.querySelector("form[data-dirty]")) { event.preventDefault(); event.returnValue = ""; }
 });
-window.addEventListener("hashchange", () => {
-  if (!confirmLeavingSettings()) {
-    const panel = adminViews.find(view => view.getAttribute("aria-pressed") === "true");
-    window.history.replaceState(null, "", "#" + (panel?.dataset.adminView || "admin"));
+window.addEventListener("hashchange", event => {
+  if (login?.saving || !confirmLeavingSettings()) {
+    const previous = new URL(event.oldURL).hash;
+    window.history.replaceState(null, "", location.pathname + location.search + previous);
     return;
   }
+  // 系统返回键、更换书签等入口也要关闭旧页弹窗并清掉临时登录内容。
+  if (loginDialog.open) closeLogin();
+  for (const dialog of document.querySelectorAll("dialog[open]")) dialog.close();
   if (acceptAuthLink()) return;
   void showWorkspace();
 });

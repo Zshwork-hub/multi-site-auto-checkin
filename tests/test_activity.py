@@ -11,7 +11,7 @@ from backend.core import activity
 from backend.core.daily import DailyTasks, MakeupChanged
 from backend.core.executor import TaskExecutor
 from test_executor import FakeModule
-from backend.core.models import TaskItemResult
+from backend.core.models import AccountProfile, TaskItemResult
 from backend.core.storage import BEIJING, SQLitePlatformStore
 from backend.core.users import UserStore
 from backend.core.settings import PlatformSettings
@@ -80,6 +80,8 @@ class ActivityTests(unittest.TestCase):
 
     def test_makeup_replaces_failure_not_other_roles_or_discovery_failures(self):
         day = self.today.date().isoformat()
+        # 本例只模拟一个绑定下的多个角色，未参与本例的账号暂停。
+        self.one.update_binding(self.b, "第二位", False)
         self.run_at(1, "failed", "a", "one")
         self.run_at(1.2, "success", "a", "two")
         self.assertEqual(activity.week(self.one)[day], "failed")
@@ -90,6 +92,59 @@ class ActivityTests(unittest.TestCase):
         self.assertEqual(activity.week(self.one)[day], "failed")
         self.run_at(4, "success", "d", "two")
         self.assertEqual(activity.week(self.one)[day], "success")
+
+    def test_unrun_binding_is_incomplete_even_without_cached_roles(self):
+        self.run_at(1)
+        self.assertEqual(activity.week(self.one)[str(self.today.date())], "failed")
+        self.run_at(2, binding=self.b)
+        self.assertEqual(activity.week(self.one)[str(self.today.date())], "success")
+
+    def test_roster_includes_unrun_bindings_and_manual_makeup_resolves_miss(self):
+        ids = []
+        for binding in (self.a, self.b):
+            account, = self.one.upsert_accounts(binding, [AccountProfile("role-" + binding, "m", "示例", "123", binding)])
+            ids.append(account.account_id)
+        today = str(self.today.date())
+        settings = PlatformSettings(self.store, ModuleRegistry())
+        self.store.enforce_limits = False
+        self.assertTrue(settings.record_missed("one", "m.daily", self.today, self.today))
+        self.run_at(1, role=ids[0])
+        self.assertEqual(activity.week(self.one)[today], "failed")
+        self.run_at(2, role=ids[1], binding=self.b)
+        self.assertEqual(activity.week(self.one)[today], "success")
+        self.assertEqual(settings.scheduled_for_day("one", today)["m.daily"]["status"], "missed")
+        self.assertEqual(activity.week(self.two), {})
+
+        # 新增但未发现角色的绑定不能被单个成功覆盖。停用后只检查有效目标。
+        empty = self.one.save_manual_cookie("m", "待更新", "fixture=pending")
+        self.assertEqual(activity.week(self.one)[today], "failed")
+        self.one.update_binding(empty, "已暂停", False)
+        self.assertEqual(activity.week(self.one)[today], "success")
+
+    def test_legacy_history_and_saved_scope_do_not_expand_when_adding_roles(self):
+        yesterday = self.today - timedelta(days=1)
+        day = str(yesterday.date())
+        ids = []
+        for binding in (self.a, self.b):
+            account, = self.one.upsert_accounts(binding, [AccountProfile("role-" + binding, "m", "角色", "1", binding)])
+            ids.append(account.account_id)
+        with self.one._connection() as db:
+            for table in ("accounts", "credentials"):
+                db.execute(f"UPDATE {table} SET created_at=?", (yesterday.astimezone(timezone.utc).isoformat(),))
+        self.run_at(-5, role=ids[0])
+        self.assertEqual(activity.week(self.one)[day], "failed")
+        self.run_at(-4, role=ids[1], binding=self.b)
+        self.assertEqual(activity.week(self.one)[day], "success")
+        self.one.upsert_accounts(self.a, [AccountProfile("extra", "m", "后来发现", "2", self.a)], complete=False)
+        self.assertEqual(activity.week(self.one)[day], "success")
+        with self.one._connection() as db:
+            db.execute("UPDATE activity_rosters SET day=? WHERE owner_id='one'", (day,))
+        self.assertEqual(activity.week(self.one)[day], "failed")
+        self.one.update_binding(self.a, "暂停", False)
+        self.assertEqual(activity.week(self.one)[day], "failed")
+        self.store.prune_runs(self.today + timedelta(days=7))
+        with self.one._connection() as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM activity_rosters").fetchone()[0], 0)
 
     def test_display_order_is_private_atomic_and_not_execution_order(self):
         def visible():

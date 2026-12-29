@@ -61,7 +61,7 @@ for (const link of document.querySelectorAll("figure a")) {
   link.addEventListener("click",event=>{
     if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
     event.preventDefault();
-    preview.src = link.href;
+    preview.src = link.querySelector("img").currentSrc || link.href;
     preview.alt = link.querySelector("img").alt;
     document.getElementById("image-title").textContent = preview.alt.split(" · ")[0]+"示例图";
     showOriginal(false);

@@ -37,6 +37,32 @@ class DailyTaskTests(unittest.TestCase):
         self.daily = DailyTasks(self.users, self.settings)
         self.addCleanup(self.daily.shutdown)
 
+    def test_heartbeat_requires_success_and_expires_even_if_scheduler_thread_is_running(self):
+        service = self.daily
+        self.assertEqual(service.scheduler_health(), "stopped")
+        with patch.object(service.scheduler, "state", 1), patch.object(service, "request_delivery"), \
+                patch("backend.core.daily.time.monotonic", return_value=100) as clock:
+            service._started_at = 100
+            self.assertEqual(service.scheduler_health(), "starting")
+            with patch.object(service, "_dispatch", side_effect=ValueError):
+                with self.assertRaises(ValueError):
+                    service.tick()
+                self.assertEqual(service.scheduler_health(), "error")
+                self.assertIsNone(service.last_checked)
+            with patch.object(service, "_dispatch") as dispatch:
+                service.tick()
+                self.assertEqual(service.scheduler_health(), "healthy")
+                clock.return_value = 161
+                self.assertEqual(service.scheduler_health(), "stale")
+                with service.recovery_window():
+                    service.tick()
+                    dispatch.assert_called_once()
+                service.tick()
+                self.assertEqual(service.scheduler_health(), "healthy")
+                with service.user_write(self.user.id), self.assertRaises(ValueError):
+                    with service.recovery_window():
+                        self.fail("操作期间不应进入恢复状态")
+
     def test_catchup_completes_original_day_and_keeps_next_day_available(self):
         report = self.daily.run(self.user, self.task_id, scheduled_at=self.after_midnight)
         self.assertEqual(report.status, "success")

@@ -31,7 +31,7 @@ function describeTask(module, task, bindings) {
     bindings.some(b=>b.credential_id===r.credential_id && b.enabled));
   const retryingPush = schedule?.notification_status==="failed" && ["retry","sending"].includes(schedule.delivery_state);
   const notifyFailed = schedule?.notification_status==="failed" && !retryingPush;
-  const next = paused || (!schedulerEnabled?"定时服务未启动":
+  const next = paused || (!schedulerEnabled?schedulerText():
     (schedule || beijingClock.format(new Date())>=task.time?"明天 ":"今天 ")+task.time);
   const trouble = issues.length || timerIssue || notifyFailed || status==="partial" || canMakeup;
   return {...result, module,task,bindings,schedule,status,total,done,noun,enabled,canMakeup,eligible,
@@ -88,7 +88,7 @@ function headline(entry) {
   if (status==="running") return "任务执行中";
   if ((canMakeup || loginIssue) && total>done) return "还差 "+(total-done)+" 个"+noun;
   if (loginIssue) return "账号登录失效";
-  if (status==="pending") return !schedulerEnabled?"定时服务未启动":
+  if (status==="pending") return !schedulerEnabled?schedulerText():
     beijingClock.format(new Date())>=task.time?"今日尚未执行":"等待定时签到";
   if (status==="paused") return entry.paused || "任务已暂停";
   if (status==="skipped") return "今天已跳过";
@@ -127,8 +127,13 @@ function taskAlert(entry) {
   if (processing) {
     detail = "正在重试，请稍候";
   } else if (!problem && (entry.canMakeup || entry.timerIssue || status==="partial")) {
-    title = entry.timerIssue ? "今日定时 · "+statusLabels[entry.schedule.status] : "仍有未完成的角色";
-    detail = entry.canMakeup ? "只处理可补签的角色" : "请查看任务记录";
+    const missed = entry.timerIssue && entry.schedule.status==="missed";
+    title = missed ? "原定 "+beijingClock.format(new Date(entry.schedule.planned_at))+" · 未启动" :
+      entry.timerIssue ? "今日定时 · "+statusLabels[entry.schedule.status] : "仍有未完成的角色";
+    detail = entry.canMakeup ? "只处理可补签的角色" : missed ? "已过自动补跑时间" : "请核对本次执行情况";
+    if (!action && entry.timerIssue) {
+      action = actionButton("查看异常记录",()=>openHistory({day:beijingDay(),task:task.task_id}),"quiet");
+    }
   } else if (!problem && notifyFailed) {
     title = "微信通知未发出";
     detail = status==="success" ? "签到已完成，不用重复签到。" : "请检查推送设置";
@@ -151,8 +156,12 @@ function taskHero(entry) {
   const copy = node("div","","line-copy");
   const title = node("span",module.tasks.length>1 ? task.name : module.display_name,"hero-label");
   title.prepend(icon(task.supports_makeup?"game":"today"));
-  const meta = noun==="角色" ? states.length+" 个账号 · "+done+" 个角色已签到"
-    : total ? done+" / "+total+" 个账号完成" : "请在账号页检查启用状态";
+  const games = new Set(states.flatMap(s=>s.roles.map(r=>r.metadata?.game_name).filter(Boolean)));
+  const scope = states.length+" 个账号";
+  const meta = noun==="角色" && status!=="success"
+    ? scope+(games.size?" · "+games.size+" 款游戏":"")
+    : noun==="角色" ? scope+" · "+done+" 个角色已签到"
+    : !total ? "请在账号页检查启用状态" : status==="success" ? done+" 个账号已完成" : "共 "+scope;
   copy.append(title,node("h2",headline(entry)),node("p",meta,"muted"));
   top.append(progressDial(entry),copy);
   hero.append(top);
@@ -356,7 +365,8 @@ function taskSwitcher(entries, entry) {
   const buttons = node("div","","task-picker");
   buttons.setAttribute("role","group");
   buttons.setAttribute("aria-label","切换签到任务");
-  // 手机上只展示当前任务，同时把其他任务的异常留在首屏。
+  // 在手机上分开“当前选择”和“其他任务提醒”，点提醒可直接切换。
+  const mobile = node("div","","mobile-tasks");
   const compact = rowAction("", () => {
     const choices = node("div","","task-choices");
     for (const item of entries) choices.append(choice(item,true));
@@ -364,9 +374,32 @@ function taskSwitcher(entries, entry) {
   },false,"task-switch");
   compact.className = "task-switch";
   compact.setAttribute("aria-haspopup","dialog");
-  const others = entries.filter(item=>item!==entry && item.trouble).length;
-  const note = others ? "另有 "+others+" 项异常" : entries.length+" 项任务";
-  compact.append(node("span",entry.task.name),node("span",note,others?"attention":"muted"),icon("down"));
+  const others = entries.filter(item=>item!==entry && item.trouble);
+  const urgent = others.find(item=>item.loginIssue) || others.find(item=>item.schedule?.status==="missed") || others[0];
+  mobile.append(compact);
+  if (urgent) {
+    const selected = node("span","","task-name");
+    selected.append(node("small","当前任务"),node("strong",entry.task.name));
+    compact.append(selected,icon("down"));
+    const issue = urgent.loginIssue ? "登录失效" : urgent.timerIssue && urgent.schedule.status==="missed" ? "错过定时" :
+      urgent.issues.some(r=>r.summary?.includes("超时")) ? "请求超时" :
+      urgent.canMakeup ? "待补签" : urgent.notifyFailed ? "通知失败" : statusLabels[urgent.status] || "未完成";
+    const jump = rowAction("",()=>{
+      selectedTask=urgent.task.task_id;
+      renderToday();
+      if (document.activeElement===document.body) byId("today-tasks").querySelector(".task-switch")?.focus({preventScroll:true});
+    },false,"task-reminder");
+    jump.className="task-reminder";
+    const other = node("span","","task-name");
+    const label = node("small",issue+(others.length>1?" +"+(others.length-1):""));
+    label.prepend(icon("alert"));
+    other.append(label,node("strong",urgent.task.name));
+    jump.setAttribute("aria-label","切换到"+urgent.task.name+"，"+issue+(others.length>1?"，另有 "+(others.length-1)+" 项异常":""));
+    jump.append(other,icon("right"));
+    mobile.append(jump);
+  } else {
+    compact.append(node("span",entry.task.name),node("span",entries.length+" 项任务","muted"),icon("down"));
+  }
   function choice(item, inDialog) {
     const ctrl=rowAction(item.task.name,()=>{
       if (inDialog) byId("admin-dialog").close();
@@ -380,7 +413,7 @@ function taskSwitcher(entries, entry) {
     return ctrl;
   }
   for (const item of entries) buttons.append(choice(item,false));
-  return [buttons,compact];
+  return [buttons,mobile];
 }
 
 function renderToday() {
@@ -461,8 +494,9 @@ function bindingCard(credential,module,task,onToday=false,reveal=false) {
   const blocked=!credential.enabled||module.audience==="paused";
   const retrying=task && makeupTask===task.task_id && result.eligible>0;
   const executing=runMsg?.status==="running"||result.busy;
+  const missed=task?.enabled&&!blocked&&result.status==="pending"&&scheduledToday[task.task_id]?.status==="missed";
   const phase=!credential.enabled?"paused":syncing||executing||retrying?"running":
-    roleMsg?.error||runMsg?.status==="failed"?"failed":!platformUser?"":!todayReady?"running":result.status;
+    roleMsg?.error||runMsg?.status==="failed"?"failed":!platformUser?"":!todayReady?"running":missed?"missed":result.status;
   const label=phase==="paused"?"已暂停":syncing?"查询中":executing?"执行中":retrying?"补签中":
     expired?"登录失效":phase==="failed"||phase==="partial"?"待处理":phase==="success"?"已完成":statusLabels[phase];
   const card=node("article","","panel desk-box binding-card");
@@ -503,8 +537,8 @@ function bindingCard(credential,module,task,onToday=false,reveal=false) {
     ()=>syncAccount(id),blocked||busy,"sync:"+id) : null;
 
   const log=rowAction("查看记录",()=>openHistory({binding:id,task:task?.task_id}),false,"history:"+id);
-  const primary = blocked?settings:expired?update:action || (onToday?log:sync||run);
-  if (primary===update || primary===action) primary.classList.add("primary");
+  const primary = blocked?settings:expired?update:action || (onToday?log:missed?run:sync||run);
+  if (primary===update || primary===action || (missed && primary===run)) primary.classList.add("primary");
   controls.append(primary,primary===settings?log:settings);
   for (const el of [run,update,sync,log]) {
     if (el && !el.parentNode && !(onToday && el===run)) actions.append(el);
@@ -569,7 +603,9 @@ function renderAccounts(revealRolesFor) {
   byId("add-account").disabled=!module||module.audience==="paused"||running||pending.size>0;
   byId("add-account").replaceChildren(icon("plus"),module?"绑定"+module.display_name:"绑定账号");
   byId("run-all").disabled=!visible.some(c=>c.enabled)||!task?.enabled||module?.audience==="paused"||running||pending.size>0;
-  byId("run-all").hidden=Boolean(query)||!visible.length;
+  // 单账号错过定时时，卡片已提供直接入口，避免同一屏出现两个相同操作。
+  const singleMiss = visible.length===1 && scheduledToday[task?.task_id]?.status==="missed";
+  byId("run-all").hidden=Boolean(query)||!visible.length||singleMiss;
   byId("account-search").parentNode.hidden=visible.length<2&&!query;
   byId("account-order").hidden=visible.length<2;
   byId("account-order").disabled=running||pending.size>0;

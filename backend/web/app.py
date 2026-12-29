@@ -26,6 +26,9 @@ from backend.core.storage import CredentialChanged, SQLitePlatformStore
 from backend.core.users import AuthenticationBusy, UserStore
 from backend.core.daily import DailyTasks, MakeupChanged, TaskBusy
 from backend.core import activity, protection as guard
+from backend.core.maintenance import Maintenance, VERSION
+from backend.core.recovery import RecoveryError
+from .maintenance import router as maintenance_router
 from backend.core.settings import BEIJING, PlatformSettings
 from backend.modules.registry import build_registry
 from backend.modules.mihoyo.qr_login import MiHoYoQRLoginService, QRLoginError
@@ -129,6 +132,8 @@ def create_app(
         raise RuntimeError("公网部署需要多人模式")
     settings = PlatformSettings(store, executor.registry) if multiuser and executor else None
     daily = DailyTasks(users, settings) if settings is not None else None
+    operations = Maintenance(store) if daily else None
+    scheduled = bool(daily and os.getenv("PLATFORM_SCHEDULER") == "1")
 
     @asynccontextmanager
     async def lifespan(_app):
@@ -137,31 +142,34 @@ def create_app(
         if store:
             store.prune_runs()
         maintenance = asyncio.create_task(maintain_history(store)) if store else None
-        if daily:
-            if os.getenv("PLATFORM_SCHEDULER") == "1":
-                daily.start()
+        backups = asyncio.create_task(operations.auto_backup()) if operations else None
+        if scheduled:
+            daily.start()
         try:
             yield
         finally:
-            if maintenance:
-                maintenance.cancel()
-                with suppress(asyncio.CancelledError):
-                    await maintenance
+            for worker in (maintenance, backups):
+                if worker:
+                    worker.cancel()
+                    with suppress(asyncio.CancelledError):
+                        await worker
             if daily:
                 daily.shutdown()
 
-    app = FastAPI(title="个人签到平台", version="0.1.0", lifespan=lifespan,
+    app = FastAPI(title="个人签到平台", version=VERSION.removeprefix("checkin-v"), lifespan=lifespan,
                   docs_url=None if public_host else "/docs", redoc_url=None if public_host else "/redoc",
                   openapi_url=None if public_host else "/openapi.json")
     app.state.users = users
     app.state.settings = settings
     app.state.daily = daily
+    app.state.maintenance = operations
     app.state.qr_modules = frozenset(services)
     app.state.mihoyo_web_login = mihoyo_login is not None
     if multiuser:
         app.include_router(auth_router)
         app.include_router(settings_router)
         app.include_router(operations_router)
+        app.include_router(maintenance_router)
     qr_lock = Lock()
     execution_lock = Lock()
 
@@ -198,7 +206,18 @@ def create_app(
                 return JSONResponse({"detail": "请在管理台页面内操作"}, status_code=403)
             if multiuser and request.method not in {"GET", "HEAD", "OPTIONS"} and origin != expected_origin:
                 return JSONResponse({"detail": "请在签到台页面内操作"}, status_code=403)
-        response = await call_next(request)
+        writing = operations and is_api and request.method not in {"GET", "HEAD", "OPTIONS"}
+        if writing:
+            with operations.lock:
+                if operations.recovering:
+                    return JSONResponse({"detail": "正在恢复数据，请稍后重试"}, status_code=409)
+                operations.writers += 1
+        try:
+            response = await call_next(request)
+        finally:
+            if writing:
+                with operations.lock:
+                    operations.writers -= 1
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["Referrer-Policy"] = "no-referrer"
         html = response.headers.get("content-type", "").startswith("text/html")
@@ -223,6 +242,10 @@ def create_app(
     @app.exception_handler(AuthenticationBusy)
     async def authentication_busy(_request: Request, _error: AuthenticationBusy):
         return JSONResponse({"detail": "登录服务繁忙，请稍后重试"}, status_code=503)
+
+    @app.exception_handler(RecoveryError)
+    async def recovery_error(_request, error):
+        return JSONResponse({"detail": str(error)}, status_code=409)
 
     @app.exception_handler(guard.Limited)
     async def limit_error(_request, error):
@@ -311,12 +334,19 @@ def create_app(
         return current.save_manual_cookie(module_id, name, cookie)
 
     @app.get("/health")
-    def health() -> dict[str, str]:
-        return {"status": "ok"}
+    def health():
+        # 未启用调度的本机实例可以独立运行。生产环境需确认巡检成功才判定就绪。
+        state = daily.scheduler_health() if daily else "stopped"
+        ready = not scheduled or state == "healthy"
+        return JSONResponse({"status": "ok" if ready else "degraded", "version": VERSION,
+                             "scheduler": state}, status_code=200 if ready else 503,
+                            headers={"Cache-Control": "no-store"})
 
     @app.get("/api/platform")
-    def platform_mode() -> dict[str, bool]:
-        return {"login_required": multiuser, "scheduler_enabled": bool(daily and daily.scheduler.running)}
+    def platform_mode():
+        state = daily.scheduler_health() if daily else "stopped"
+        return {"login_required": multiuser, "scheduler_enabled": state != "stopped",
+                "scheduler_state": state}
 
     @app.get("/api/modules")
     def list_modules(user=viewer_dependency) -> list[dict[str, Any]]:

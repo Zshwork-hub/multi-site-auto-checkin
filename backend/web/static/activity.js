@@ -69,7 +69,12 @@ function renderBatches() {
     if (batch.errors) row.classList.add("has-error");
     groups.get(batch.day).append(row);
   }
-  if (!visibleRuns.length) history.append(empty("暂无符合条件的记录","可调整日期、账号或任务筛选。"));
+  if (!visibleRuns.length) {
+    const message = empty("暂无符合条件的签到记录","可调整日期、账号或任务筛选。");
+    message.classList.add("no-batches");
+    history.append(message);
+  }
+  renderScheduleIssues();
 }
 
 

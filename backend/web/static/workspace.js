@@ -134,7 +134,8 @@ async function refreshVisible(force = false) {
   const request = workspaceRequest;
   const busy = Object.values(scheduledToday).some(s => s.status === "running") || todayRuns.some(r => r.status === "running");
   const midnight = loadedDay !== beijingDay();
-  if (!force && !midnight && Date.now() - lastUpdate < (busy ? 9500 : 115000)) return;
+  const recovery = ["starting","stale","error","unknown"].includes(schedulerState);
+  if (!force && !midnight && Date.now() - lastUpdate < (busy || recovery ? 9500 : 115000)) return;
   refreshing = true;
   byId("refresh-today").disabled = true;
   try {
@@ -149,7 +150,7 @@ async function refreshVisible(force = false) {
     }
     const mode = await api("/api/platform");
     if (request !== workspaceRequest) return;
-    schedulerEnabled = mode.scheduler_enabled;
+    setScheduler(mode);
     if (force || midnight || busy || Date.now() - lastUpdate >= 115000) {
       await loadCatalog();
       if (request !== workspaceRequest) return;
@@ -164,10 +165,24 @@ async function refreshVisible(force = false) {
   }
 }
 
-const deliveryLabels = {pending:"待提交", sending:"提交中", retry:"等待重试", accepted:"已提交",
+const deliveryLabels = {pending:"系统排队中", sending:"提交中", retry:"自动重试", accepted:"已提交",
   failed:"提交失败", cancelled:"已取消"};
 const taskLabel = id => catalog.flatMap(m => m.tasks).find(t => t.task_id === id)?.name || id;
 const stamp = value => value ? dateFormat.format(new Date(value)) : "暂无记录";
+
+function deliveryHint(record, admin) {
+  const overdue = Date.now()/1000 - (record.retry_at || record.updated) > 120;
+  const followUp = admin ? "请检查调度服务和通知队列" : "请联系管理员检查通知队列";
+  if (record.state==="pending") return overdue ? "排队超过 2 分钟，"+followUp : "系统将自动发送，无需操作。";
+  if (record.state==="retry") {
+    if (overdue) return "重试延迟，"+followUp;
+    return record.retry_at>Date.now()/1000 ? "预计 "+beijingClock.format(new Date(record.retry_at*1000))+" 自动重试"
+      : "等待系统重试，无需重复签到。";
+  }
+  if (record.state==="sending") return overdue ? "提交超时，"+followUp : "正在等待推送服务响应。";
+  if (record.state==="failed") return admin ? "重试已结束，请用户检查通知设置。" : "重试已结束，请检查「我的 → 通知设置」。";
+  return "";
+}
 
 function logViewer(path, kind, failed = false) {
   const root = node("div", "", "log-viewer");
@@ -205,8 +220,12 @@ function logViewer(path, kind, failed = false) {
         } else {
           const tag = deliveryLabels[r.state] || r.state;
           const name = (kind === "admin" ? userLabel(r) + " · " : "") + taskLabel(r.task_id);
-          const row = adminRow(name, [r.day, statusLabels[r.result], r.attempts ? "尝试 " + r.attempts + " 次" : "", stamp(r.updated * 1000)]
-            .filter(Boolean).join(" · "), node("span", tag, "status " + (["failed","retry"].includes(r.state) ? "failed" : "")));
+          const date = beijingDay(new Date(r.updated*1000))===r.day ? "" : "计划日 "+r.day;
+          const meta = [date,stamp(r.updated*1000),statusLabels[r.result],r.attempts>1?"第 "+r.attempts+" 次尝试":""];
+          const tone = r.state==="failed" ? "failed" : ["pending","retry","sending"].includes(r.state) ? "running" : "";
+          const row = adminRow(name,meta.filter(Boolean).join(" · "),node("span",tag,"status "+tone));
+          const hint = deliveryHint(r,kind==="admin" || platformUser?.role==="admin");
+          if (hint) row.querySelector(".history-row-body").append(node("p",hint,"delivery-hint"));
           list.append(row);
         }
       }

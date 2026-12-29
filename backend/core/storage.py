@@ -9,6 +9,7 @@ from contextlib import contextmanager
 from copy import copy
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from threading import RLock
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -26,6 +27,27 @@ def run_history_start(now: datetime) -> datetime:
     return today - timedelta(days=RUN_HISTORY_DAYS - 1)
 
 
+def remember_roster(db, owner, module, *, started=False):
+    """每个模块每天只保留一份内部 ID 清单。同一天的绑定变化不会倒改往日。"""
+    day = datetime.now(BEIJING).date().isoformat()
+    key = (owner, module, day)
+    exists = db.execute(
+        "SELECT 1 FROM activity_rosters WHERE owner_id=? AND module_id=? AND day=?", key
+    ).fetchone()
+    if (started and exists) or (not started and not exists):
+        return
+    scope = {}
+    for binding, role in db.execute("""
+        SELECT c.id, a.id FROM credentials c
+        LEFT JOIN accounts a ON a.credential_id=c.id AND a.status='active'
+        WHERE c.owner_id=? AND c.module_id=? AND c.status='active'
+    """, (owner, module)):
+        scope.setdefault(binding, [])
+        if role:
+            scope[binding].append(role)
+    db.execute("INSERT OR REPLACE INTO activity_rosters VALUES(?,?,?,?)", (*key, json.dumps(scope)))
+
+
 class CredentialChanged(ValueError):
     """角色查询期间凭据已被更新。"""
 
@@ -40,6 +62,7 @@ class SQLitePlatformStore:
         self.database_path = Path(database_path)
         self.database_path.parent.mkdir(parents=True, exist_ok=True)
         self._cipher = Fernet(master_key)
+        self.archive_lock = RLock()
         self.owner_id: str | None = None
         self.enforce_limits = False
         self.last_pruned = None
@@ -107,6 +130,10 @@ class SQLitePlatformStore:
                     finished_at TEXT,
                     summary TEXT NOT NULL DEFAULT ''
                 );
+                CREATE TABLE IF NOT EXISTS activity_rosters (
+                    owner_id TEXT NOT NULL, module_id TEXT NOT NULL, day TEXT NOT NULL,
+                    targets TEXT NOT NULL, PRIMARY KEY (owner_id,module_id,day)
+                ) WITHOUT ROWID;
                 CREATE TABLE IF NOT EXISTS run_items (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
                     run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
@@ -240,6 +267,7 @@ class SQLitePlatformStore:
                 """,
                 (credential_id, module_id, name.strip() or "手动账号", credential_type, encrypted, now, self.owner_id or ""),
             )
+            remember_roster(connection, self.owner_id or "", module_id)
         return credential_id
 
     def get_credential(self, credential_id: str) -> dict[str, str]:
@@ -327,16 +355,20 @@ class SQLitePlatformStore:
 
     def remove_credential(self, credential_id: str) -> bool:
         with self._connection() as connection:
-            return connection.execute(
-                "DELETE FROM credentials WHERE id = ? AND (? IS NULL OR owner_id = ?)",
-                (credential_id, self.owner_id, self.owner_id),
-            ).rowcount == 1
+            connection.execute("BEGIN IMMEDIATE")
+            row = connection.execute("SELECT owner_id,module_id FROM credentials WHERE id=? AND owner_id=?",
+                                     (credential_id, self.owner_id or "")).fetchone()
+            if row is None:
+                return False
+            connection.execute("DELETE FROM credentials WHERE id=?", (credential_id,))
+            remember_roster(connection, row["owner_id"], row["module_id"])
+            return True
 
     def update_binding(self, credential_id: str, name: str, enabled: bool, *,
                        expected_name: str | None = None, expected_enabled: bool | None = None) -> bool:
         with self._connection() as connection:
             connection.execute("BEGIN IMMEDIATE")
-            current = connection.execute("SELECT name,status FROM credentials WHERE id=? AND owner_id=?",
+            current = connection.execute("SELECT name,status,module_id FROM credentials WHERE id=? AND owner_id=?",
                                          (credential_id, self.owner_id or "")).fetchone()
             if not current:
                 return False
@@ -348,10 +380,12 @@ class SQLitePlatformStore:
                     (credential_id, self.owner_id)).fetchone():
                 from .delivery import baseline
                 baseline(connection, "binding", credential_id)
-            return connection.execute(
-                "UPDATE credentials SET name = ?, status = ? WHERE id = ? AND (? IS NULL OR owner_id = ?)",
-                (name, "active" if enabled else "paused", credential_id, self.owner_id, self.owner_id),
-            ).rowcount == 1
+            connection.execute(
+                "UPDATE credentials SET name=?,status=? WHERE id=? AND owner_id=?",
+                (name, "active" if enabled else "paused", credential_id, self.owner_id or ""),
+            )
+            remember_roster(connection, self.owner_id or "", current["module_id"])
+            return True
 
     def upsert_accounts(
         self,
@@ -416,6 +450,10 @@ class SQLitePlatformStore:
                     row["id"], account.module_id, account.name, account.external_uid,
                     credential_id, metadata,
                 )
+            scope = connection.execute("SELECT owner_id,module_id FROM credentials WHERE id=?",
+                                       (credential_id,)).fetchone()
+            if scope:
+                remember_roster(connection, scope["owner_id"], scope["module_id"])
         return list(saved_accounts.values())
 
     def list_accounts(self, module_id: str | None = None) -> list[AccountProfile]:
@@ -463,6 +501,7 @@ class SQLitePlatformStore:
     def prune_runs(self, now: datetime | None = None) -> None:
         cutoff = run_history_start(now or datetime.now(timezone.utc))
         with self._connection() as connection:
+            connection.execute("DELETE FROM activity_rosters WHERE day < ?", (cutoff.date().isoformat(),))
             connection.execute("DELETE FROM runs WHERE started_at < ?",
                                (cutoff.astimezone(timezone.utc).isoformat(),))
             if connection.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='scheduled_runs'").fetchone():
@@ -479,11 +518,12 @@ class SQLitePlatformStore:
                   batch_id: str = "") -> str:
         run_id = str(uuid.uuid4())
         with self._connection() as connection:
+            connection.execute("BEGIN IMMEDIATE")
             owner_id = self.owner_id or ""
             credential_name = ""
             if credential_id is not None or account_id:
                 row = connection.execute(
-                    "SELECT id, owner_id, name FROM credentials WHERE id = COALESCE(?, "
+                    "SELECT id, owner_id, name, module_id FROM credentials WHERE id = COALESCE(?, "
                     "(SELECT credential_id FROM accounts WHERE id = ?)) AND (? IS NULL OR owner_id = ?)",
                     (credential_id, account_id, self.owner_id, self.owner_id),
                 ).fetchone()
@@ -491,6 +531,7 @@ class SQLitePlatformStore:
                     owner_id = row["owner_id"]
                     credential_id = row["id"]
                     credential_name = row["name"]
+                    remember_roster(connection, owner_id, row["module_id"], started=True)
                 elif self.owner_id is not None:
                     raise KeyError("找不到该账号")
             connection.execute(

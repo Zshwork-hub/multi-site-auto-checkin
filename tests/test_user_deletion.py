@@ -52,6 +52,9 @@ class DeleteUserTests(unittest.TestCase):
         with self.store._connection() as db:
             db.execute("INSERT INTO module_access VALUES('fake',?,1)", (uid,))
             db.execute("INSERT INTO onboarding VALUES(?,1)", (uid,))
+            for key in ("sender:" + uid, "sync:" + uid + ":" + self.binding, "manual:" + self.binding + ":fake.daily",
+                        "manual:" + retained + ":fake.daily"):
+                protection.hit(db, key, 1, 60)
             for scope, subject in (("owner", uid), ("permission", uid + ":fake"), ("binding", self.binding),
                                    ("binding", retained)):
                 delivery.baseline(db, scope, subject)
@@ -68,10 +71,13 @@ class DeleteUserTests(unittest.TestCase):
         with self.store._connection() as db:
             self.assertEqual(protection.usage(db, "fake"), {"people": 1, "total": 1})
             self.assertEqual(protection.count(db, "registrations"), 1)
+            keys = [row[0] for row in db.execute("SELECT key FROM guard_counts")]
+            self.assertIn("manual:" + retained + ":fake.daily", keys)
+            self.assertFalse(any(uid in key or self.binding in key for key in keys))
             self.assertEqual([r[0] for r in db.execute("SELECT subject FROM plan_baselines")], [retained])
             for table in ("platform_sessions", "password_resets", "personal_tasks", "personal_notifications",
                           "notification_tests", "scheduled_runs", "delivery_queue", "onboarding", "module_access",
-                          "accounts", "runs", "run_items"):
+                          "accounts", "activity_rosters", "runs", "run_items"):
                 with self.subTest(table=table):
                     self.assertEqual(db.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0], 0)
             self.assertEqual(db.execute("PRAGMA foreign_key_check").fetchall(), [])
@@ -84,6 +90,31 @@ class DeleteUserTests(unittest.TestCase):
             self.remove()
         self.assertTrue(self.users.is_enabled(fresh.id))
         self.assertEqual(self.store.for_user(fresh.id).list_credentials(), [])
+
+    def test_self_removal_requires_current_session_password_and_fresh_confirmation(self):
+        digest = self.users.verify_current(self.user, "test-password")
+        with self.assertRaises(PermissionError):
+            self.daily.close_account(self.user, "wrong", self.user.username, 1, self.session)
+        with self.assertRaises(PermissionError):
+            self.users.erase_self(self.admin, self.admin.username, 0, digest, self.session)
+        with self.assertRaises(PermissionError):
+            self.users.erase_self(self.user, self.user.username, 1, digest, "expired")
+        with self.assertRaises(ValueError):
+            self.users.erase_self(self.user, self.user.username, 0, digest, self.session)
+        with self.daily.user_write(self.user.id), self.daily.user_write(self.user.id):
+            with self.assertRaises(ValueError):
+                self.daily.close_account(self.user, "test-password", self.user.username, 1, self.session)
+        self.assertEqual(self.users.get_session(self.session), self.user)
+        _, other_session = self.users.login(self.user.username, "test-password")
+        with self.daily.user_write(self.user.id):
+            self.daily.close_account(self.user, "test-password", self.user.username, 1, self.session)
+        self.assertIsNone(self.users.get_session(other_session))
+        self.assertIsNone(self.users.get_session(self.session))
+        self.assertEqual(self.scoped.list_credentials(), [])
+        self.assertEqual(self.users.all_users(), [self.admin])
+        with self.store._connection() as db:
+            entry = db.execute("SELECT actor,target FROM admin_actions WHERE action='用户自行注销'").fetchone()
+            self.assertEqual(tuple(entry), ("", ""))
 
     def test_invalid_actor_self_and_stale_confirmation_cannot_delete(self):
         for target, actor in ((self.user, self.user), (self.admin, self.admin), (self.admin, self.user)):

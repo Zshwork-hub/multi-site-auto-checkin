@@ -66,7 +66,8 @@ def build_release(args, tag, local_image, revision):
         if not (checkout / "Dockerfile").is_file():
             raise ValueError(f"Source archive for {tag} did not contain the expected checkout")
         # The Docker build context is a fresh checkout with no deployment data.
-        build = ["docker", "build", "--label", f"org.opencontainers.image.revision={revision}",
+        build = ["docker", "build", "--build-arg", f"CHECKIN_BUILD_VERSION={tag}",
+                 "--label", f"org.opencontainers.image.revision={revision}",
                  "--tag", local_image]
         if args.pip_index_url:
             build.extend(("--build-arg", f"PIP_INDEX_URL={args.pip_index_url}"))

@@ -6,12 +6,12 @@
   <meta name="theme-color" content="#10644f">
   <title>使用手册 · 个人签到台</title>
   <link rel="icon" href="/assets/mark.svg" type="image/svg+xml">
-  <script src="/assets/appearance.js?v=13"></script>
-  <link rel="stylesheet" href="/assets/styles.css?v=13">
-  <link rel="stylesheet" href="/assets/dashboard.css?v=13">
-  <link rel="stylesheet" href="/assets/surfaces.css?v=13">
-  <link rel="stylesheet" href="/assets/guide.css?v=13">
-  <script src="/assets/guide.js?v=13" defer></script>
+  <script src="/assets/appearance.js?v=060"></script>
+  <link rel="stylesheet" href="/assets/styles.css?v=060">
+  <link rel="stylesheet" href="/assets/dashboard.css?v=060">
+  <link rel="stylesheet" href="/assets/surfaces.css?v=060">
+  <link rel="stylesheet" href="/assets/guide.css?v=060">
+  <script src="/assets/guide.js?v=060" defer></script>
 </head>
 <body class="guide-page">
   <header class="masthead">
@@ -47,8 +47,8 @@
           <p class="tip">已有账号？直接点「登录」。忘记密码时请联系管理员获取重置链接。</p>
         </div>
         <figure>
-          <a href="/assets/guide/register.png?v=13" aria-label="放大查看注册页 · 验证码以当前页面为准">
-            <img src="/assets/guide/register.png?v=13" width="440" height="623" alt="注册页 · 验证码以当前页面为准">
+          <a href="/assets/guide/register.png?v=060" aria-label="放大查看注册页 · 验证码以当前页面为准">
+            <img src="/assets/guide/register.png?v=060" width="440" height="623" alt="注册页 · 验证码以当前页面为准">
           </a>
           <figcaption>注册页 · 验证码以当前页面为准 · 点击放大</figcaption>
         </figure>
@@ -65,8 +65,11 @@
           <p class="tip">重复以上步骤即可添加其他账号。「排序」只改变显示顺序。请勿分享二维码、验证码或 Cookie。</p>
         </div>
         <figure>
-          <a href="/assets/guide/bind.png?v=13" aria-label="放大查看绑定账号 · 任选一种登录方式">
-            <img loading="lazy" src="/assets/guide/bind.png?v=13" width="560" height="524" alt="绑定账号 · 任选一种登录方式">
+          <a href="/assets/guide/bind.png?v=060" aria-label="放大查看绑定账号 · 任选一种登录方式">
+            <picture>
+              <source media="(max-width:705px)" srcset="/assets/guide/bind-mobile.png?v=060" width="750" height="1120">
+              <img loading="lazy" src="/assets/guide/bind.png?v=060" width="560" height="524" alt="绑定账号 · 任选一种登录方式">
+            </picture>
           </a>
           <figcaption>绑定账号 · 任选一种登录方式 · 点击放大</figcaption>
         </figure>
@@ -74,18 +77,18 @@
       <section id="checkin" class="guide-step" aria-labelledby="checkin-title">
         <div>
           <h2 id="checkin-title" tabindex="-1">签到与补签</h2>
-          <p>「今日」有周历、按账号和时间线三种视图。手机点视图下方的任务名称切换任务。</p>
+          <p>「今日」有周历、按账号和时间线三种视图。手机点当前任务切换，有其他异常时也可直接点右侧提醒。</p>
           <ol>
             <li>进度环显示所选任务的完成数。点游戏名称看区服。提示登录失效时，在原账号上点「更新登录」。</li>
             <li>看到「补签」时，核对账号、游戏和区服再确认。只补今天符合条件的角色。已完成或结果未确认的角色会被排除。</li>
-            <li>周历汇总全部任务。感叹号表示有未完成记录。点日期进入「记录」，按账号、任务或「仅看失败」筛选，点一行查看明细。</li>
+            <li>周历汇总全部任务。只完成部分账号时仍显示感叹号，全部补齐后显示对勾。点日期查看当天记录，可按账号、任务或「仅看失败」筛选。</li>
           </ol>
           <button class="primary" type="button" id="show-demo" hidden>观看补签演示</button>
-          <p class="tip">手动运行请打开「账号 → 账号操作与详情 → 运行此账号」。「全部签到」会处理当前任务的全部已启用账号。</p>
+          <p class="tip">在账号卡或「账号操作与详情」中点「运行此账号」。「全部签到」仅处理当前任务已启用的账号。</p>
         </div>
         <figure>
-          <a href="/assets/guide/checkin.png?v=13" aria-label="放大查看今日签到 · 查看游戏进度和异常">
-            <img loading="lazy" src="/assets/guide/checkin.png?v=13" width="662" height="697" alt="今日签到 · 查看游戏进度和异常">
+          <a href="/assets/guide/checkin.png?v=060" aria-label="放大查看今日签到 · 查看游戏进度和异常">
+            <img loading="lazy" src="/assets/guide/checkin.png?v=060" width="662" height="697" alt="今日签到 · 查看游戏进度和异常">
           </a>
           <figcaption>今日签到 · 查看游戏进度和异常 · 点击放大</figcaption>
         </figure>
@@ -98,11 +101,11 @@
             <li>打开 PushPlus 个人中心，按提示绑定微信。复制个人推送码，粘贴到签到台。已有绑定可点「更换推送码」。</li>
             <li>选择「仅失败时」或「每次执行后」，再点「保存设置」。点「发送测试」，在微信里收到后点「我已收到」。</li>
           </ol>
-          <p class="tip">「记录 → 通知记录」可查定时消息。「已提交」表示推送服务已接收请求。手动签到结果直接看页面。</p>
+          <p class="tip">「记录 → 通知记录」可查定时消息。排队和重试由系统处理。提交失败时请检查通知设置。已提交表示推送服务已接收，送达以微信为准。</p>
         </div>
         <figure>
-          <a href="/assets/guide/notifications.png?v=13" aria-label="放大查看微信通知 · 填写推送码和选择发送条件">
-            <img loading="lazy" src="/assets/guide/notifications.png?v=13" width="560" height="598" alt="微信通知 · 填写推送码和选择发送条件">
+          <a href="/assets/guide/notifications.png?v=060" aria-label="放大查看微信通知 · 填写推送码和选择发送条件">
+            <img loading="lazy" src="/assets/guide/notifications.png?v=060" width="560" height="598" alt="微信通知 · 填写推送码和选择发送条件">
           </a>
           <figcaption>微信通知 · 填写推送码和选择发送条件 · 点击放大</figcaption>
         </figure>
@@ -118,8 +121,8 @@
           <p class="tip">时间对启用该任务的用户生效。当天已有定时记录的用户不会重复执行。</p>
         </div>
         <figure>
-          <a href="/assets/guide/schedule.png?v=13" aria-label="放大查看管理员设置 · 按北京时间选择时、分">
-            <img loading="lazy" src="/assets/guide/schedule.png?v=13" width="560" height="500" alt="管理员设置 · 按北京时间选择时、分">
+          <a href="/assets/guide/schedule.png?v=060" aria-label="放大查看管理员设置 · 按北京时间选择时、分">
+            <img loading="lazy" src="/assets/guide/schedule.png?v=060" width="560" height="500" alt="管理员设置 · 按北京时间选择时、分">
           </a>
           <figcaption>管理员设置 · 按北京时间选择时、分 · 点击放大</figcaption>
         </figure>
@@ -129,16 +132,17 @@
           <h2 id="manage-title" tabindex="-1">管理员操作</h2>
           <p>只有管理员可以进入管理台。手机在页面顶部进入，点「返回」回到个人签到台。</p>
           <ul>
-            <li><strong>工作台</strong>　先处理漏跑和通知失败。登录过期由账号本人更新，自动重试中的通知无需重复签到。</li>
+            <li><strong>工作台</strong>　「调度在线」表示巡检正常。「今日定时成功」只统计原计划的结果。点「核对计划」可查原定时间和巡检状态。</li>
             <li><strong>用户管理</strong>　按用户名、备注或角色查找，展开绑定查看记录。「访问、密码与删除」中可以暂停访问或生成重置链接。</li>
             <li><strong>模块管理</strong>　设置时间、开放范围与名额。同一用户在一个模块绑定三个账号，占一个用户名额和三个账号名额。</li>
-            <li><strong>平台设置与运行维护</strong>　管理注册、操作间隔和负载，查看通知、管理员操作与数据容量。</li>
+            <li><strong>平台设置</strong>　调整注册、操作间隔和负载。维护模式会暂停普通用户访问与定时任务。</li>
+            <li><strong>运行维护</strong>　点「查看版本」检查更新。点「管理备份」校验加密备份。需要恢复时，先开启维护模式，再按提示确认。核对结果后请关闭维护模式。</li>
           </ul>
           <p class="tip">暂停访问可恢复。删除普通用户会清除当前数据库中的个人记录和绑定，无法撤销，不会删除第三方账号。</p>
         </div>
         <figure>
-          <a href="/assets/guide/manage.png?v=13" aria-label="放大查看管理台 · 区分待办和用户侧异常">
-            <img loading="lazy" src="/assets/guide/manage.png?v=13" width="890" height="722" alt="管理台 · 区分待办和用户侧异常">
+          <a href="/assets/guide/manage.png?v=060" aria-label="放大查看管理台 · 区分待办和用户侧异常">
+            <img loading="lazy" src="/assets/guide/manage.png?v=060" width="890" height="722" alt="管理台 · 区分待办和用户侧异常">
           </a>
           <figcaption>管理台 · 区分待办和用户侧异常 · 点击放大</figcaption>
         </figure>
@@ -149,19 +153,25 @@
           <details open><summary>怎么修改签到台用户名或密码？</summary>
           <p>电脑点右上角头像，手机点「我的」。在「账号与安全」选择「修改用户名」或「修改密码」，验证当前密码。保存后所有设备需重新登录，绑定和任务不变。</p></details>
           <details><summary>忘记密码怎么办？</summary>
-          <p>联系管理员获取一次性重置链接，24 小时内使用。只有你能设置新密码。请勿把链接或密码发给别人。</p></details>
+          <p>联系管理员获取一次性重置链接，24 小时内打开并设置新密码。持有链接的人可以重置密码，请勿转发链接。</p></details>
+          <details><summary>只想解绑或停用一个账号，怎么操作？</summary>
+          <p>打开「账号 → 账号设置」。暂停时保留绑定，解绑则移除该站点的登录信息。其他账号继续运行。</p></details>
+          <details><summary>怎样注销签到台账号？</summary>
+          <p>普通用户进入「我的 → 账号与安全 → 注销签到台账号」，输入当前用户名和密码，核对绑定数量再确认。注销后所有设备退出，本站的绑定、角色、推送码、设置与记录一并删除且无法撤销。第三方账号不受影响。加密备份最多保留 7 天，从本站恢复库还原时会排除已注销用户。</p></details>
           <details><summary>注册后为什么无法绑定？</summary>
           <p>平台和每个模块分别设置人数与账号名额。请确认管理员已开放该模块，并且还有剩余名额。</p></details>
           <details><summary>如何隐藏昵称、用户名和 UID？</summary>
           <p>点顶部眼睛图标或打开「我的 → 隐私模式」。截图前核对显示内容。需要更新登录或核对身份时，先关闭隐私模式。在共用设备上用完请退出登录。</p></details>
           <details><summary>为什么已经补签，还能看到失败记录？</summary>
           <p>「记录」保留当天和前六天每次执行的原始结果。补签会新增一条记录，之前的失败仍保留。最新完成情况请看「今日」。</p></details>
+          <details><summary>错过定时需要怎么处理？</summary>
+          <p>在「今日」点「查看异常记录」。请先核对站点。若还未完成，点「选择账号补跑」，再按提示选择「补签」或「运行此账号」。</p></details>
           <details><summary>提示操作频繁怎么办？</summary>
           <p>按页面提示等待。默认单账号执行间隔 30 秒，批量执行和更新角色各间隔 3 分钟，管理员可以调整。</p></details>
         </div>
         <figure>
-          <a href="/assets/guide/help.png?v=13" aria-label="放大查看账号与安全 · 修改密码或用户名">
-            <img loading="lazy" src="/assets/guide/help.png?v=13" width="560" height="638" alt="账号与安全 · 修改密码或用户名">
+          <a href="/assets/guide/help.png?v=060" aria-label="放大查看账号与安全 · 修改密码或用户名">
+            <img loading="lazy" src="/assets/guide/help.png?v=060" width="560" height="638" alt="账号与安全 · 修改密码或用户名">
           </a>
           <figcaption>账号与安全 · 修改密码或用户名 · 点击放大</figcaption>
         </figure>
