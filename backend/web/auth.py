@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field, SecretStr
 
 from backend.core.storage import SQLitePlatformStore
-from backend.core.users import SESSION_TTL, User, UserStore
+from backend.core.users import SESSION_TTL, LoginThrottled, User, UserStore
 from backend.core import protection as guard
 from .captcha import Captchas
 
@@ -18,8 +18,9 @@ router = APIRouter()
 
 
 class LoginForm(BaseModel):
-    username: str = Field(max_length=80)
-    password: SecretStr = Field(max_length=128)
+    # 历史账号仍可以使用注册时的登录信息。
+    username: str = Field(min_length=1, max_length=40)
+    password: SecretStr = Field(min_length=1, max_length=128)
 
 
 class RegistrationForm(LoginForm):
@@ -95,7 +96,10 @@ def limit_auth(request: Request, users: UserStore = Depends(user_store)):
 
 @router.post("/api/auth/login", dependencies=[Depends(limit_auth)])
 def login(form: LoginForm, request: Request, response: Response, users: UserStore = Depends(user_store)):
-    result = users.login(form.username, form.password.get_secret_value())
+    try:
+        result = users.login(form.username, form.password.get_secret_value())
+    except LoginThrottled as exc:
+        raise HTTPException(429, str(exc), headers={"Retry-After": str(exc.seconds)}) from None
     if result is None:
         raise HTTPException(401, "用户名或密码有误")
     if result[0].role != "admin":

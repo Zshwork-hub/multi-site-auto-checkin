@@ -191,9 +191,9 @@ function confirmSensitive({title,detail,phrase,caption,submit,onCancel,onConfirm
   const instructions=node("div","","sensitive-note");
   instructions.append(node("strong",title),node("p",detail));
   const agree=Object.assign(node("input"),{id:"confirm-target",required:true,autocomplete:"off",
-    autocapitalize:"off",spellcheck:false,maxLength:40});
+    autocapitalize:"off",spellcheck:false,placeholder:"输入上方确认内容"});
   const password=Object.assign(node("input"),{id:"confirm-current",type:"password",autocomplete:"current-password",
-    maxLength:128,required:true});
+    placeholder:"输入当前签到台密码",required:true});
   const targetLabel=node("label",caption+"「"+phrase+"」");
   const passwordLabel=node("label","当前签到台密码");
   targetLabel.htmlFor=agree.id;
@@ -208,7 +208,9 @@ function confirmSensitive({title,detail,phrase,caption,submit,onCancel,onConfirm
   form.append(instructions,targetLabel,agree,passwordLabel,password,feedback,actions);
   passwordControl(password,"当前签到台密码");
   const check=()=>{
-    send.disabled=Boolean(form.dataset.saving)||agree.value!==phrase||!password.value;
+    const passwordError = password.value && passwordProblem(password.value,false);
+    send.disabled=Boolean(form.dataset.saving)||agree.value!==phrase||!password.value||Boolean(passwordError);
+    if (passwordError) notice(feedback,passwordError,true);
     const mismatch = Boolean(agree.value) && (!phrase.startsWith(agree.value) || (password.value && agree.value!==phrase));
     agree.setAttribute("aria-invalid",String(Boolean(mismatch)));
     if (!form.dataset.saving && mismatch) notice(feedback,"请与上方「"+phrase+"」完全一致。",true);

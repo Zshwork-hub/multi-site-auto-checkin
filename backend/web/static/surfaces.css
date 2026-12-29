@@ -35,7 +35,12 @@ main.frame:has(#platform-auth:not([hidden])) {
 .auth-field { gap:7px; }
 .auth-field input { min-height:48px; }
 .auth-field label { margin:0; }
-.auth-field .muted { font-size:13px; }
+.auth-field .muted { font-size:13px; line-height:1.5; text-wrap:pretty; }
+.auth-field .muted.error { color:var(--danger); }
+.auth-field input[aria-invalid="true"] { border-color:var(--danger); }
+:is(.auth-field,.profile-field,.sensitive-confirm) input::placeholder { font-size:14px; opacity:1; }
+#platform-auth[data-mode="register"] #auth-hint { margin-bottom:16px; }
+#platform-auth[data-mode="register"] #platform-login { gap:12px; }
 .auth-actions { margin:-8px -9px -12px; display:flex; align-items:center; justify-content:space-between; gap:6px; }
 .auth-actions button { padding-inline:8px; }
 #forgot-password { color:var(--muted); font-weight:500; }

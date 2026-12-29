@@ -18,8 +18,8 @@ def main() -> int:
     users = UserStore(SQLitePlatformStore(args.database, key.encode("ascii")))
     if users.initialized():
         parser.error("平台管理员已初始化")
-    username = input("管理员用户名：")
-    password = getpass.getpass("管理员密码（至少 12 个字符）：")
+    username = input("管理员用户名（3～16 个字符，字母或汉字开头）：")
+    password = getpass.getpass("管理员密码（15～64 个字符，避免常见或重复密码）：")
     if password != getpass.getpass("再次输入管理员密码："):
         parser.error("两次输入的密码不一致")
     try:

@@ -8,20 +8,20 @@
   <link rel="icon" href="/assets/mark.svg" type="image/svg+xml">
   <link rel="manifest" href="/assets/manifest.webmanifest">
   <link rel="apple-touch-icon" href="/assets/touch.png">
-  <script src="/assets/appearance.js?v=060"></script>
-  <link rel="stylesheet" href="/assets/styles.css?v=060">
-  <link rel="stylesheet" href="/assets/controls.css?v=060">
-  <link rel="stylesheet" href="/assets/dashboard.css?v=060">
-  <link rel="stylesheet" href="/assets/surfaces.css?v=060">
-  <script src="/assets/panes.js?v=060" defer></script>
-  <script src="/assets/forms.js?v=060" defer></script>
-  <script src="/assets/workspace.js?v=060" defer></script>
-  <script src="/assets/interface.js?v=060" defer></script>
-  <script src="/assets/dashboard.js?v=060" defer></script>
-  <script src="/assets/activity.js?v=060" defer></script>
-  <script src="/assets/maintenance.js?v=060" defer></script>
-  <script src="/assets/admin-ui.js?v=060" defer></script>
-  <script src="/assets/app.js?v=060" defer></script>
+  <script src="/assets/appearance.js?v=061"></script>
+  <link rel="stylesheet" href="/assets/styles.css?v=061">
+  <link rel="stylesheet" href="/assets/controls.css?v=061">
+  <link rel="stylesheet" href="/assets/dashboard.css?v=061">
+  <link rel="stylesheet" href="/assets/surfaces.css?v=061">
+  <script src="/assets/panes.js?v=061" defer></script>
+  <script src="/assets/forms.js?v=061" defer></script>
+  <script src="/assets/workspace.js?v=061" defer></script>
+  <script src="/assets/interface.js?v=061" defer></script>
+  <script src="/assets/dashboard.js?v=061" defer></script>
+  <script src="/assets/activity.js?v=061" defer></script>
+  <script src="/assets/maintenance.js?v=061" defer></script>
+  <script src="/assets/admin-ui.js?v=061" defer></script>
+  <script src="/assets/app.js?v=061" defer></script>
 </head>
 <body>
   <header id="workspace-header" class="masthead">
@@ -78,15 +78,16 @@
       <div class="panel auth-panel">
         <h1 id="auth-title">登录签到台</h1>
         <p class="muted" id="auth-hint">使用签到台账号登录，进入后再绑定游戏账号。</p>
-        <form id="platform-login">
+        <form id="platform-login" novalidate>
           <div class="auth-field" id="auth-username">
             <label id="platform-name-label" for="platform-name">用户名</label>
-            <input id="platform-name" autocapitalize="off" spellcheck="false" autocomplete="username" required maxlength="40">
+            <input id="platform-name" placeholder="输入用户名，不区分大小写" autocapitalize="off" autocorrect="off" spellcheck="false" autocomplete="username" required aria-describedby="username-hint">
+            <p id="username-hint" class="muted" aria-live="polite" hidden></p>
           </div>
           <div class="auth-field">
             <label for="platform-password" id="platform-password-label">密码</label>
-            <input id="platform-password" type="password" autocomplete="current-password" required maxlength="128">
-            <p id="password-hint" class="muted" hidden></p>
+            <input id="platform-password" type="password" placeholder="输入密码，区分大小写" autocomplete="current-password" required aria-describedby="password-hint">
+            <p id="password-hint" class="muted" aria-live="polite" hidden></p>
           </div>
           <div class="auth-field" id="signup-check" hidden>
             <label for="captcha-answer">图形验证码</label>
@@ -94,7 +95,8 @@
               <img id="captcha-image" alt="五位验证码" width="172" height="54" hidden>
               <button type="button" id="captcha-refresh">换一张</button>
             </div>
-            <input id="captcha-answer" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="输入图中字符，不分大小写" maxlength="5">
+            <input id="captcha-answer" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="输入 5 位验证码，不区分大小写" aria-describedby="captcha-hint" maxlength="5">
+            <p id="captcha-hint" class="muted" aria-live="polite" hidden></p>
           </div>
           <p id="auth-status" class="notice" role="status"></p>
           <button id="auth-submit" type="submit" class="primary">登录</button>

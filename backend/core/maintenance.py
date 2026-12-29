@@ -14,7 +14,7 @@ import requests
 
 from .recovery import BackupVault, RecoveryError
 
-VERSION = os.getenv("CHECKIN_BUILD_VERSION") or "checkin-v0.6.0"
+VERSION = os.getenv("CHECKIN_BUILD_VERSION") or "checkin-v0.6.1"
 RELEASE_API = "https://api.github.com/repos/Zshwork-hub/multi-site-auto-checkin/releases/latest"
 LOG = logging.getLogger(__name__)
 

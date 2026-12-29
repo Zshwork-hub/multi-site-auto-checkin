@@ -28,7 +28,7 @@ class MaintenanceTests(unittest.TestCase):
         self.key = Fernet.generate_key()
         self.store = SQLitePlatformStore(self.root / "test.db", self.key)
         self.users = UserStore(self.store)
-        self.admin = self.users.create_admin("local_admin", "test-password")
+        self.admin = self.users.create_admin("local_admin", "fixture-password")
         registry = ModuleRegistry()
         registry.register(FakeModule())
         self.settings = PlatformSettings(self.store, registry)
@@ -36,7 +36,7 @@ class MaintenanceTests(unittest.TestCase):
         self.vault = self.services.vault
 
     def member(self):
-        user, session = self.users.signup("member", "test-password", "local")
+        user, session = self.users.signup("member", "fixture-password", "local")
         view = self.store.for_user(user.id)
         cid = view.save_manual_cookie("fake", "测试", "fixture=offline")
         self.settings.save_notification(user.id, "failure", "sample-notification")
@@ -83,7 +83,7 @@ class MaintenanceTests(unittest.TestCase):
         rid = view.start_run("fake.daily", "role", credential_id=cid)
         view.finish_run(rid, "success", "完成", [TaskItemResult("success", "完成")])
         sid = self.services.backup()
-        digest = self.users.verify_current(user, "test-password")
+        digest = self.users.verify_current(user, "fixture-password")
         with patch.object(delivery, "audit", side_effect=RuntimeError), self.assertRaises(RuntimeError):
             self.users.erase_self(user, user.username, 1, digest, token)
         self.assertEqual(self.vault.verify(sid), {"users": 2, "bindings": 1, "runs": 1})
@@ -121,8 +121,8 @@ class MaintenanceTests(unittest.TestCase):
             db.execute("DELETE FROM runs WHERE id=?", (first,))
             db.execute("DELETE FROM scheduled_runs")
             db.execute("UPDATE runs SET summary='最新' WHERE id=?", (later,))
-        digest = self.users.verify_current(self.admin, "test-password")
-        _, current = self.users.login(self.admin.username, "test-password")
+        digest = self.users.verify_current(self.admin, "fixture-password")
+        _, current = self.users.login(self.admin.username, "fixture-password")
         with self.assertRaises(RecoveryError):
             self.vault.restore_settings(sid, self.admin, digest, current)
         with self.store._connection() as db:

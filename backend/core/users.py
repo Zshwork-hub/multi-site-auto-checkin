@@ -8,6 +8,7 @@ import re
 import secrets
 import sqlite3
 import time
+import unicodedata
 from dataclasses import dataclass, asdict
 from threading import BoundedSemaphore
 from uuid import uuid4
@@ -48,16 +49,69 @@ def _password_hash(password: str, salt: bytes) -> bytes:
         HASH_SLOTS.release()
 
 
-def _validate_password(password: str) -> None:
-    if not 12 <= len(password) <= 64 or not password.strip():
-        raise ValueError("密码须为 12 至 64 个字符")
-
-
 def _username(value: str) -> str:
-    value = value.strip()
-    if not re.fullmatch(r"[\w.-]{3,40}", value):
-        raise ValueError("用户名须为 3 至 40 个字，可用文字、数字、下划线、点或短横线")
-    return value
+    """只在创建或改名时校验。登录继续匹配数据库中的历史用户名。"""
+    name = value.strip()
+    if not 3 <= len(name) <= 16:
+        raise ValueError("用户名须为 3～16 个字符")
+    if not name[0].isalpha():
+        raise ValueError("用户名请以字母或汉字开头")
+    if any(not (c.isalpha() or c.isdecimal() or c in "._-") for c in name):
+        raise ValueError("用户名只能用字母、汉字、数字和 . _ -")
+    if name[-1] in "._-" or re.search(r"[._-]{2}", name):
+        raise ValueError("用户名中的 . _ - 不能连用或放在末尾")
+    return name
+
+
+def _comparable(value: str) -> str:
+    # 仅用于判断明显弱口令。保存及登录时始终使用原文，包括大小写和空格。
+    return unicodedata.normalize("NFKC", value).strip().casefold()
+
+
+def _validate_password(password: str, username: str) -> None:
+    if not 15 <= len(password) <= 64:
+        raise ValueError("新密码须为 15～64 个字符")
+    if any(unicodedata.category(c) in {"Cc", "Cs", "Zl", "Zp"} for c in password):
+        raise ValueError("密码中不能包含换行或控制字符")
+    value = _comparable(password)
+    if value == _comparable(username):
+        raise ValueError("密码不能与用户名相同")
+    if not value or all(c.isspace() or unicodedata.category(c) == "Cf" for c in value):
+        raise ValueError("密码不能全是空白或不可见字符")
+    # 只在本站判断完整密码，不向外部服务发送输入内容。
+    sequences = ("0123456789", "abcdefghijklmnopqrstuvwxyz", "qwertyuiopasdfghjklzxcvbnm")
+    if len(value) == 1 or value in (value + value)[1:-1] or any(
+        value in seq * 8 or value in seq[::-1] * 8 for seq in sequences
+    ):
+        raise ValueError("请避开重复或连续的字符，可用几个无关的词组成长密码")
+    if re.fullmatch(r"(?:password|passw0rd|qwerty|admin|administrator|letmein|iloveyou|checkin)[\W\d_]*", value):
+        raise ValueError("这个密码太常见，请换一个更难猜的长密码")
+
+
+class LoginThrottled(guard.Limited):
+    def __init__(self, seconds: int):
+        self.seconds = max(1, seconds)
+        super().__init__(f"登录尝试过于频繁，请在 {self.seconds} 秒后重试")
+
+
+def _login_key(db, name: str) -> str:
+    return guard.fingerprint(db, "login:" + name.strip().casefold())
+
+
+def _clear_login_attempts(db, *names: str) -> None:
+    db.executemany("DELETE FROM auth_attempts WHERE source=?", [(_login_key(db, name),) for name in names])
+
+
+def _reserve_attempt(db, key: str, limit: int) -> tuple[bool, int]:
+    """固定一分钟窗口。提前占位防止并发绕开限制，拒绝后不延长等待。"""
+    now = int(time.time())
+    db.execute("DELETE FROM auth_attempts WHERE expires_at<=?", (now,))
+    reserved = db.execute("""
+        INSERT INTO auth_attempts VALUES (?,1,?)
+        ON CONFLICT(source) DO UPDATE SET hits=hits+1 WHERE hits<?
+    """, (key, now + 60, limit)).rowcount
+    until = db.execute("SELECT expires_at FROM auth_attempts WHERE source=?", (key,)).fetchone()[0]
+    return bool(reserved), until
 
 
 class UserStore:
@@ -122,8 +176,8 @@ class UserStore:
 
     @staticmethod
     def _new_user(username: str, password: str, role: str) -> tuple[User, bytes, bytes]:
-        _validate_password(password)
         user = User(uuid4().hex, _username(username), role)
+        _validate_password(password, user.username)
         salt = secrets.token_bytes(16)
         return user, salt, _password_hash(password, salt)
 
@@ -132,10 +186,9 @@ class UserStore:
         db.execute("INSERT INTO platform_users (id, username, username_key, role, salt, password_hash, registered_at) "
                    "VALUES (?, ?, ?, ?, ?, ?, ?)",
                    (user.id, user.username, user.username.casefold(), user.role, salt, password_hash, int(time.time())))
+        _clear_login_attempts(db, user.username)
 
     def signup(self, username, password, source):
-        if not re.fullmatch(r"[\w.-]{3,16}", username.strip()):
-            raise ValueError("用户名须为 3 至 16 个字符，可用文字、数字、下划线、点或短横线")
         user, salt, digest = self._new_user(username, password, "user")
         with self.store._connection() as db:
             db.execute("BEGIN IMMEDIATE")
@@ -150,13 +203,26 @@ class UserStore:
             return user, self._new_session(db, user.id)
 
     def login(self, username: str, password: str) -> tuple[User, str] | None:
-        if len(password) > 128:
+        name = username.strip()
+        if not re.fullmatch(r"[\w.-]{3,40}", name) or not 1 <= len(password) <= 128:
             return None
         with self.store._connection() as db:
-            row = db.execute("SELECT * FROM platform_users WHERE username_key = ?",
-                             (username.strip().casefold(),)).fetchone()
+            db.execute("BEGIN IMMEDIATE")
+            key = _login_key(db, name)
+            reserved, until = _reserve_attempt(db, key, 5)
+            if not reserved:
+                raise LoginThrottled(until - int(time.time()))
+            row = db.execute("SELECT * FROM platform_users WHERE username_key = ?", (name.casefold(),)).fetchone()
+        # 未注册、停用和已注册的用户名使用相同的限制和失败提示。
         salt = bytes(16) if row is None else row["salt"]
-        actual = _password_hash(password, salt)
+        try:
+            actual = _password_hash(password, salt)
+        except AuthenticationBusy:
+            # 计算资源繁忙没有验证密码，不应算作用户输错。
+            with self.store._connection() as db:
+                db.execute("UPDATE auth_attempts SET hits=hits-1 WHERE source=? AND expires_at=? AND hits>0",
+                           (key, until))
+            raise
         if row is None or not row["enabled"] or not hmac.compare_digest(actual, row["password_hash"]):
             return None
         user = User(row["id"], row["username"], row["role"])
@@ -166,15 +232,16 @@ class UserStore:
                                (user.id,)).fetchone()
             if saved is None or not hmac.compare_digest(saved["password_hash"], actual):
                 return None
+            _clear_login_attempts(db, user.username)
             token = self._new_session(db, user.id)
         return user, token
 
     def update_profile(self, user: User, current: str, username: str | None, password: str | None) -> None:
         name = user.username if username is None else username.strip()
-        if name != user.username and not re.fullmatch(r"[\w.-]{3,16}", name):
-            raise ValueError("用户名须为 3 至 16 个字符，可用文字、数字、下划线、点或短横线")
+        if name != user.username:
+            name = _username(name)
         if password is not None:
-            _validate_password(password)
+            _validate_password(password, name)
         elif name == user.username:
             raise ValueError("请修改用户名或填写新密码")
         with self.store._connection() as db:
@@ -184,6 +251,8 @@ class UserStore:
             raise ValueError("当前密码不正确")
         if password == current:
             raise ValueError("新密码不能与当前密码相同")
+        if password is None and _comparable(name) == _comparable(current):
+            raise ValueError("新用户名不能与当前密码相同")
         # 改名也轮换盐，避免并发登录在撤销会话后仍能使用旧用户名完成登录。
         salt = secrets.token_bytes(16)
         digest = _password_hash(password if password is not None else current, salt)
@@ -200,16 +269,12 @@ class UserStore:
                 raise ValueError("账号状态已变化，请重新登录")
             db.execute("DELETE FROM platform_sessions WHERE user_id=?", (user.id,))
             db.execute("DELETE FROM password_resets WHERE user_id=?", (user.id,))
+            _clear_login_attempts(db, user.username, name)
 
     def allow_auth_attempt(self, source: str) -> bool:
-        now = int(time.time())
         with self.store._connection() as db:
-            db.execute("DELETE FROM auth_attempts WHERE expires_at <= ?", (now,))
-            return db.execute("""
-                INSERT INTO auth_attempts VALUES (?, 1, ?)
-                ON CONFLICT(source) DO UPDATE SET hits = auth_attempts.hits + 1
-                WHERE auth_attempts.hits < 30
-            """, (source, now + 60)).rowcount == 1
+            key = guard.fingerprint(db, "source:" + source)
+            return _reserve_attempt(db, key, 30)[0]
 
     def create_reset(self, user_id: str, *, actor=None) -> str:
         code = secrets.token_urlsafe(24)
@@ -225,17 +290,25 @@ class UserStore:
         return code
 
     def reset_password(self, code: str, password: str) -> None:
-        _validate_password(password)
         token_hash = _digest(code.strip())
+        with self.store._connection() as db:
+            owner = db.execute("""
+                SELECT u.id,u.username FROM password_resets r JOIN platform_users u ON u.id=r.user_id
+                WHERE r.token_hash=? AND r.expires_at>?
+            """, (token_hash, int(time.time()))).fetchone()
+        if owner is None:
+            raise ValueError("重置链接已失效，请联系管理员")
+        _validate_password(password, owner["username"])
         salt = secrets.token_bytes(16)
         password_hash = _password_hash(password, salt)
         with self.store._connection() as db:
             db.execute("BEGIN IMMEDIATE")
             row = db.execute("SELECT user_id FROM password_resets WHERE token_hash = ? AND expires_at > ?",
                              (token_hash, int(time.time()))).fetchone()
-            if row is None:
+            if row is None or row["user_id"] != owner["id"]:
                 raise ValueError("重置链接已失效，请联系管理员")
             user_id = row["user_id"]
+            _clear_login_attempts(db, owner["username"])
             db.execute("UPDATE platform_users SET salt = ?, password_hash = ? WHERE id = ?",
                        (salt, password_hash, user_id))
             db.execute("DELETE FROM platform_sessions WHERE user_id = ?", (user_id,))
@@ -354,6 +427,7 @@ class UserStore:
                 LIMIT 1
             """, (user_id, user_id, user_id, int(time.time()))).fetchone():
                 raise ValueError("该用户有任务或通知正在处理，请稍后再删除")
+            _clear_login_attempts(db, target["username"])
             remember_erasure(db, self.store.database_path, user_id)
             erase_user_rows(db, user_id)
             if verified is not None:

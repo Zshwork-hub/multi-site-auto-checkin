@@ -77,6 +77,7 @@ async function api(path, method = "GET", data) {
     if (platformUser && response.headers.get("X-Checkin-Session") === "expired") expireSession();
     const error = new Error(result?.detail || "服务暂时无法处理请求，请稍后重试");
     error.status = response.status;
+    if (response.status===429) error.retryAfter = Number(response.headers.get("Retry-After"));
     throw error;
   }
   return result;
@@ -813,11 +814,36 @@ let registration = false;
 let resetCode = "";
 let captchaId = "";
 let captchaGeneration = 0;
+let loginPause, loginTimer;
+
+function syncLoginPause() {
+  window.clearTimeout(loginTimer);
+  const submit = byId("auth-submit");
+  if (submit.hasAttribute("aria-busy")) return;
+  const sameName = loginPause?.name === byId("platform-name").value.trim().toLowerCase();
+  const seconds = sameName ? Math.ceil((loginPause.until-Date.now())/1000) : 0;
+  const waiting = !registration && !resetCode && seconds>0;
+  submit.disabled = waiting;
+  if (waiting) {
+    submit.textContent = seconds+" 秒后重试";
+    loginTimer = window.setTimeout(syncLoginPause,1000);
+  } else if (!registration && !resetCode) {
+    submit.textContent = "登录";
+  }
+  const status = byId("auth-status");
+  if (!waiting && status.dataset.cooldown) {
+    notice(status,"");
+    delete status.dataset.cooldown;
+  }
+}
+
+byId("platform-name").addEventListener("input",syncLoginPause);
 async function refreshCaptcha() {
   const generation = ++captchaGeneration;
   captchaId = "";
   byId("captcha-image").hidden = true;
   byId("captcha-answer").value = "";
+  authMessage(byId("captcha-answer"));
   try {
     const data = await api("/api/auth/captcha");
     if (generation !== captchaGeneration || !registration) return;
@@ -831,7 +857,6 @@ async function refreshCaptcha() {
 byId("captcha-refresh").onclick = refreshCaptcha;
 
 function setAuthMode(register) {
-  hidePasswords(byId("platform-login"));
   byId("platform-password").value = "";
   byId("captcha-answer").value = "";
   resetCode = "";
@@ -841,21 +866,16 @@ function setAuthMode(register) {
   byId("platform-password-label").textContent = "密码";
   byId("forgot-password").hidden = register;
   byId("platform-auth").dataset.mode = register ? "register" : "login";
-  byId("auth-hint").textContent = register ? "创建签到台账号，稍后可以绑定多个游戏账号。" : "使用签到台账号登录，进入后再绑定游戏账号。";
+  byId("auth-hint").textContent = register ? "注册后可绑定多个游戏账号。" : "使用签到台账号登录，进入后再绑定游戏账号。";
   registration = register;
   byId("auth-title").textContent = register ? "注册签到台" : "登录签到台";
   byId("auth-submit").textContent = register ? "注册并登录" : "登录";
   byId("auth-switch").textContent = register ? "已有账号，去登录" : "立即注册";
   byId("signup-check").hidden = !register;
   byId("captcha-answer").required = register;
-  byId("platform-name").maxLength = register ? 16 : 40;
-  byId("platform-name").minLength = register ? 3 : 0;
-  byId("platform-password").maxLength = register ? 64 : 128;
-  byId("password-hint").textContent = "用户名 3～16 个字符，密码 12～64 个字符";
+  configurePlatformFields(register ? "register" : "login");
+  syncLoginPause();
   if (register) void refreshCaptcha();
-  byId("password-hint").hidden = !register;
-  byId("platform-password").autocomplete = register ? "new-password" : "current-password";
-  byId("platform-password").minLength = register ? 12 : 0;
   notice(byId("auth-status"), "");
 }
 
@@ -888,11 +908,8 @@ function acceptAuthLink() {
     byId("forgot-password").hidden = true;
     byId("auth-hint").textContent = "为签到台设置新密码，保存后请重新登录。";
     byId("platform-password-label").textContent = "新密码";
-    byId("password-hint").hidden = false;
-    byId("platform-password").minLength = 12;
-    byId("platform-password").maxLength = 64;
-    byId("password-hint").textContent = "密码 12～64 个字符";
-    byId("platform-password").autocomplete = "new-password";
+    configurePlatformFields("reset");
+    syncLoginPause();
   }
   return true;
 }
@@ -1028,7 +1045,7 @@ function confirmUserDeletion(user, panel, focusBinding) {
   input.autocomplete = "off";
   input.autocapitalize = "off";
   input.spellcheck = false;
-  input.maxLength = 40;
+  input.placeholder = "按原样输入用户名";
   input.setAttribute("aria-describedby", "delete-user-feedback");
   const feedback = node("p", "", "notice");
   feedback.id = "delete-user-feedback";
@@ -1406,20 +1423,23 @@ function copyField(id, label, value) {
 
 byId("platform-login").addEventListener("submit", async event => {
   event.preventDefault();
+  if (byId("auth-submit").disabled) return;
+  if (registration && !captchaId) return notice(byId("auth-status"),"请先获取图形验证码",true);
+  notice(byId("auth-status"),"");
+  if (!checkPlatformForm()) return;
   const password = byId("platform-password");
-  const data = { username: byId("platform-name").value, password: password.value };
+  const data = { username: byId("platform-name").value.trim(), password: password.value };
   if (registration) {
-    if (!captchaId) return notice(byId("auth-status"), "请先获取图形验证码", true);
     data.challenge = captchaId;
     data.answer = byId("captcha-answer").value;
   }
   byId("auth-switch").disabled = true;
   byId("auth-submit").disabled = true;
   byId("auth-submit").setAttribute("aria-busy","true");
-  notice(byId("auth-status"),"");
   try {
     if (resetCode) {
       await api("/api/auth/reset", "POST", { code: resetCode, password: password.value });
+      loginPause = null;
       setAuthMode(false);
       notice(byId("auth-status"), "密码已更新，请登录。");
       return;
@@ -1431,13 +1451,21 @@ byId("platform-login").addEventListener("submit", async event => {
     // 身份发生变化后由全新文档读取服务端会话，旧数据和未完成回调不跨账号复用。
     location.reload();
   } catch (error) {
-    notice(byId("auth-status"), error.message, true);
+    const status = byId("auth-status");
+    if (!registration && !resetCode && error.status===429 && error.retryAfter>0) {
+      loginPause = { name:data.username.toLowerCase(), until:Date.now() + error.retryAfter*1000 };
+      status.dataset.cooldown = "true";
+      notice(status,"登录尝试过于频繁，请稍后再试。",true);
+    } else {
+      notice(status,error.message,true);
+    }
   } finally {
     if (registration && !platformUser) void refreshCaptcha();
     password.value = "";
     byId("auth-submit").disabled = false;
     byId("auth-submit").removeAttribute("aria-busy");
     byId("auth-switch").disabled = false;
+    syncLoginPause();
   }
 });
 byId("auth-switch").addEventListener("click", () => {
@@ -1451,7 +1479,7 @@ byId("forgot-password").onclick = () => {
   help.rel = "noopener";
   adminDialog("找回签到台密码",
     node("p","请联系本站管理员，核对用户名后获取一次性密码重置链接。"),
-    node("p","链接在 24 小时内有效，只能由你本人使用。请勿转发或分享密码和验证码。","muted"),
+    node("p","链接在 24 小时内有效，使用一次后失效。请勿转发链接或分享密码和验证码。","muted"),
     help);
 };
 function changeAccountTask() {

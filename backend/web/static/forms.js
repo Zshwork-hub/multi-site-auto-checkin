@@ -27,7 +27,7 @@ function passwordControl(input, label) {
   wrapper.reveal = visible => {
     input.type = visible ? "text" : "password";
     caption.textContent = visible ? "隐藏" : "显示";
-    toggle.setAttribute("aria-label", caption.textContent + label);
+    toggle.setAttribute("aria-label", caption.textContent + (input.labels?.[0]?.textContent || label));
     toggle.setAttribute("aria-pressed", String(visible));
   };
   wrapper.reveal(false);
@@ -44,7 +44,106 @@ function passwordControl(input, label) {
   return wrapper;
 }
 
+// 注册、重置和个人设置共用相同的提示。已有账号登录只检查输入范围。
+const newNameHint = "以字母或汉字开头，可加数字和 . _ -";
+const newPasswordHint = "建议组合几个无关的词，避开用户名";
+const nameExample = "3～16 个字符，如 晴川_07";
+const passwordExample = "设置 15～64 位密码";
+const comparable = value => value.normalize("NFKC").trim().toLowerCase();
+
+function nameProblem(raw, creating) {
+  const value = raw.trim();
+  const count = [...value].length;
+  if (!count) return "请输入签到台用户名";
+  if (!creating) {
+    if (count<3 || count>40) return "请核对登录用户名，长度应为 3～40 个字符";
+    if (/[^\p{L}\p{N}._-]/u.test(value)) return "请输入签到台用户名，可用文字、数字和 . _ -";
+    return "";
+  }
+  if (count<3 || count>16) return "用户名须为 3～16 个字符";
+  if (!/^\p{L}/u.test(value)) return "用户名请以字母或汉字开头";
+  if (/[^\p{L}\p{Nd}._-]/u.test(value)) return "用户名只能用字母、汉字、数字和 . _ -";
+  if (/[._-]{2}|[._-]$/u.test(value)) return "用户名中的 . _ - 不能连用或放在末尾";
+  return "";
+}
+
+function passwordProblem(raw, creating, username="") {
+  if (!raw) return creating ? "请输入新密码" : "请输入签到台密码";
+  const count = [...raw].length;
+  if (!creating) return count>128 ? "请核对密码，最多 128 个字符" : "";
+  if (count<15 || count>64) return "新密码须为 15～64 个字符";
+  if (/[\p{Cc}\p{Cs}\p{Zl}\p{Zp}]/u.test(raw)) return "密码中不能包含换行或控制字符";
+  const value = comparable(raw);
+  if (!/[^\s\p{Cf}]/u.test(value)) return "密码不能全是空白或不可见字符";
+  if (username && comparable(username)===value) return "密码不能与用户名相同";
+  const sequences = ["0123456789","abcdefghijklmnopqrstuvwxyz","qwertyuiopasdfghjklzxcvbnm"];
+  if ([...value].length===1 || (value+value).slice(1,-1).includes(value) ||
+      sequences.some(seq=>seq.repeat(8).includes(value)||[...seq].reverse().join("").repeat(8).includes(value))) {
+    return "请避开重复或连续字符，试试几个无关的词";
+  }
+  if (/^(?:password|passw0rd|qwerty|admin|administrator|letmein|iloveyou|checkin)[^\p{L}\p{Nl}\p{No}]*$/u.test(value)) {
+    return "这个密码太常见，请换一个更难猜的长密码";
+  }
+  return "";
+}
+
+function authMessage(input, message="") {
+  const hint = byId(input.getAttribute("aria-describedby"));
+  hint.textContent = message || input.dataset.hint || "";
+  hint.classList.toggle("error", Boolean(message));
+  hint.hidden = !hint.textContent;
+  input.setAttribute("aria-invalid", String(Boolean(message)));
+}
+
+// 按 Unicode 字符计数。输入过长时给出错误，避免把粘贴的密码静默截短。
+function configurePlatformFields(mode) {
+  const creating = mode!=="login";
+  const name = byId("platform-name");
+  const password = byId("platform-password");
+  name.placeholder = creating ? nameExample : "输入用户名，不区分大小写";
+  name.dataset.hint = mode==="register" ? newNameHint : "";
+  password.placeholder = creating ? passwordExample : "输入密码，区分大小写";
+  password.dataset.hint = creating ? newPasswordHint : "";
+  password.autocomplete = creating ? "new-password" : "current-password";
+  hidePasswords(byId("platform-login"));
+  for (const input of [name,password,byId("captcha-answer")]) authMessage(input);
+}
+
+function checkPlatformField(input) {
+  const mode = byId("platform-auth").dataset.mode;
+  let message = "";
+  if (input.id==="platform-name" && mode!=="reset") {
+    message = nameProblem(input.value,mode==="register");
+  } else if (input.id==="platform-password") {
+    message = passwordProblem(input.value,mode!=="login",mode==="register" ? byId("platform-name").value : "");
+  } else if (input.id==="captcha-answer" && mode==="register" && !/^[A-Za-z0-9]{5}$/.test(input.value)) {
+    message = "请输入图片中的 5 位字符";
+  }
+  authMessage(input,message);
+  return !message;
+}
+
+function checkPlatformForm() {
+  const inputs = [...byId("platform-login").querySelectorAll("input[required]")];
+  const bad = inputs.filter(input=>!checkPlatformField(input));
+  if (bad.length) bad[0].focus();
+  return !bad.length;
+}
+
 function initializeForms() {
+  const form = byId("platform-login");
+  for (const input of form.querySelectorAll("input")) {
+    input.addEventListener("blur",()=>{
+      if (input.required && input.value) checkPlatformField(input);
+    });
+    input.addEventListener("input", event=>{
+      if (event.isComposing) return;
+      if (input.getAttribute("aria-invalid")==="true") checkPlatformField(input);
+      if (input.id==="platform-name" && registration && byId("platform-password").getAttribute("aria-invalid")==="true") {
+        checkPlatformField(byId("platform-password"));
+      }
+    });
+  }
   for (const input of document.querySelectorAll('input[type="password"]')) {
     passwordControl(input, input.labels[0].textContent);
   }
@@ -275,10 +374,12 @@ function showProfile(mode = "password") {
     input.setAttribute("aria-describedby", hint.id);
     box.append(caption, input, hint);
     if (complete === "username") {
-      input.maxLength = 16;
-      input.value = platformUser.username;
+      input.placeholder = nameExample;
+      input.autocapitalize = "off";
+      input.spellcheck = false;
+      // 当前用户名已显示在上方，旧账号改名时也从空的“新用户名”开始。
     } else {
-      input.maxLength = complete === "current-password" ? 128 : 64;
+      input.placeholder = key==="current" ? "输入当前签到台密码" : key==="repeat" ? "再次输入新密码" : passwordExample;
       passwordControl(input, label);
     }
     return { box, input, hint };
@@ -287,7 +388,7 @@ function showProfile(mode = "password") {
   const next = rename ? field("新用户名", "name", "username") : field("新密码", "next", "new-password");
   const repeat = rename ? null : field("确认新密码", "repeat", "new-password");
   const entries = rename ? [next,current] : [current,next,repeat];
-  const help = rename ? "3～16 个字符，可用文字、数字、下划线、点或短横线" : "12～64 个字符";
+  const help = rename ? newNameHint : newPasswordHint;
   const read = f => f.input.value;
   function check(f, show) {
     const value = read(f);
@@ -296,9 +397,10 @@ function showProfile(mode = "password") {
       if (!value) message = "请填写" + f.box.querySelector("label").textContent;
       else if (f === next && rename) {
         if (value.trim() === platformUser.username) message = "请填写不同的用户名";
-        else if (!/^[\p{L}\p{N}_.-]{3,16}$/u.test(value.trim())) message = help;
-      } else if (f === next && [...value].length < 12) message = "新密码至少需要 12 个字符";
-      else if (f === next && value === read(current)) message = "新密码不能与当前密码相同";
+        else message = nameProblem(value,true);
+      } else if (f === current) message = passwordProblem(value,false);
+      else if (f === next) message = value===read(current) ? "新密码不能与当前密码相同"
+        : passwordProblem(value,true,platformUser.username);
       else if (f === repeat && value !== read(next)) message = "两次输入的新密码不一致";
     }
     f.hint.textContent = message || (f === next ? help : "");
@@ -324,14 +426,15 @@ function showProfile(mode = "password") {
     check(f,false);
     f.input.addEventListener("blur", () => check(f,true));
     f.input.addEventListener("input", () => {
-      check(f,false);
+      check(f,f.input.getAttribute("aria-invalid")==="true");
+      if (f===current && !rename && read(next)) check(next,true);
       if (f === next && repeat && read(repeat)) check(repeat,true);
     });
   }
-  watchChanges(form, () => entries.some(f => read(f) !== (rename && f === next ? platformUser.username : "")), () => {
+  watchChanges(form, () => entries.some(f => read(f) !== ""), () => {
     hidePasswords(form);
     for (const f of entries) {
-      f.input.value = rename && f === next ? platformUser.username : "";
+      f.input.value = "";
       check(f,false);
     }
   });

@@ -23,8 +23,8 @@ class DeleteUserTests(unittest.TestCase):
         self.addCleanup(directory.cleanup)
         self.store = SQLitePlatformStore(Path(directory.name) / "delete.db", Fernet.generate_key())
         self.users = UserStore(self.store)
-        self.admin = self.users.create_admin("admin", "test-password")
-        self.user, self.session = self.users.signup("Member", "test-password", "local")
+        self.admin = self.users.create_admin("admin", "fixture-password")
+        self.user, self.session = self.users.signup("Member", "fixture-password", "local")
         registry = ModuleRegistry()
         registry.register(FakeModule())
         self.settings = PlatformSettings(self.store, registry)
@@ -84,7 +84,7 @@ class DeleteUserTests(unittest.TestCase):
             audit = db.execute("SELECT actor,action,target FROM admin_actions").fetchall()
             self.assertEqual([tuple(r) for r in audit], [(self.admin.id, "删除平台用户", uid[:8])])
         # 同名重新注册不会继承旧资料，旧的确认请求也不能删掉新用户。
-        fresh, _ = self.users.signup(self.user.username, "test-password", "local")
+        fresh, _ = self.users.signup(self.user.username, "fixture-password", "local")
         self.assertNotEqual(fresh.id, uid)
         with self.assertRaises(KeyError):
             self.remove()
@@ -92,7 +92,7 @@ class DeleteUserTests(unittest.TestCase):
         self.assertEqual(self.store.for_user(fresh.id).list_credentials(), [])
 
     def test_self_removal_requires_current_session_password_and_fresh_confirmation(self):
-        digest = self.users.verify_current(self.user, "test-password")
+        digest = self.users.verify_current(self.user, "fixture-password")
         with self.assertRaises(PermissionError):
             self.daily.close_account(self.user, "wrong", self.user.username, 1, self.session)
         with self.assertRaises(PermissionError):
@@ -103,11 +103,11 @@ class DeleteUserTests(unittest.TestCase):
             self.users.erase_self(self.user, self.user.username, 0, digest, self.session)
         with self.daily.user_write(self.user.id), self.daily.user_write(self.user.id):
             with self.assertRaises(ValueError):
-                self.daily.close_account(self.user, "test-password", self.user.username, 1, self.session)
+                self.daily.close_account(self.user, "fixture-password", self.user.username, 1, self.session)
         self.assertEqual(self.users.get_session(self.session), self.user)
-        _, other_session = self.users.login(self.user.username, "test-password")
+        _, other_session = self.users.login(self.user.username, "fixture-password")
         with self.daily.user_write(self.user.id):
-            self.daily.close_account(self.user, "test-password", self.user.username, 1, self.session)
+            self.daily.close_account(self.user, "fixture-password", self.user.username, 1, self.session)
         self.assertIsNone(self.users.get_session(other_session))
         self.assertIsNone(self.users.get_session(self.session))
         self.assertEqual(self.scoped.list_credentials(), [])
