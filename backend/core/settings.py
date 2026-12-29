@@ -119,11 +119,15 @@ class PlatformSettings:
             db.execute("INSERT INTO task_schedules VALUES (?, ?, ?) ON CONFLICT(task_id) "
                        "DO UPDATE SET time=excluded.time, enabled=excluded.enabled", (task_id, clock, enabled))
 
-    def set_personal_task(self, user_id, task_id, enabled):
+    def set_personal_task(self, user_id, task_id, enabled, *, expected=None):
         with self.store._connection() as db:
+            db.execute("BEGIN IMMEDIATE")
             previous = db.execute("SELECT enabled FROM personal_tasks WHERE user_id=? AND task_id=?",
                                   (user_id, task_id)).fetchone()
-            if enabled != (bool(previous[0]) if previous else True):
+            current = bool(previous[0]) if previous else True
+            if expected is not None and current != expected:
+                raise ValueError("任务开关已变化，请刷新后重试")
+            if enabled != current:
                 delivery.baseline(db, "personal", user_id + ":" + task_id)
             db.execute("INSERT INTO personal_tasks VALUES (?, ?, ?) ON CONFLICT(user_id, task_id) "
                        "DO UPDATE SET enabled=excluded.enabled", (user_id, task_id, enabled))
@@ -158,18 +162,23 @@ class PlatformSettings:
 
     def scheduled_for_day(self, user_id, day):
         with self.store._connection() as db:
-            rows = db.execute("SELECT task_id, planned_at, started_at, status, interrupted_at, notification_status FROM scheduled_runs "
-                              "WHERE user_id = ? AND day = ?", (user_id, day)).fetchall()
+            rows = db.execute("""
+                SELECT s.task_id, s.planned_at, s.started_at, s.status, s.interrupted_at, s.notification_status,
+                       q.state AS delivery_state
+                FROM scheduled_runs s LEFT JOIN delivery_queue q USING(user_id, task_id, day)
+                WHERE s.user_id=? AND s.day=?
+            """, (user_id, day)).fetchall()
         return {row["task_id"]: dict(row) for row in rows}
 
     def recent_schedule_issues(self, user_id, limit=10):
         with self.store._connection() as db:
-            rows = db.execute(
-                "SELECT task_id, planned_at, status, notification_status FROM scheduled_runs "
-                "WHERE user_id = ? AND day >= ? "
-                "AND (status IN ('missed', 'failed', 'interrupted', 'partial') OR notification_status = 'failed') "
-                "ORDER BY planned_at DESC LIMIT ?", (user_id, run_history_start(datetime.now(BEIJING)).date().isoformat(), limit),
-            ).fetchall()
+            rows = db.execute("""
+                SELECT s.task_id, s.planned_at, s.status, s.notification_status, q.state AS delivery_state
+                FROM scheduled_runs s LEFT JOIN delivery_queue q USING(user_id, task_id, day)
+                WHERE s.user_id=? AND s.day>=? AND (
+                    s.status IN ('missed', 'failed', 'interrupted', 'partial') OR s.notification_status='failed'
+                ) ORDER BY s.planned_at DESC LIMIT ?
+            """, (user_id, run_history_start(datetime.now(BEIJING)).date().isoformat(), limit)).fetchall()
         return [dict(row) for row in rows]
 
     @staticmethod

@@ -15,7 +15,7 @@ def start():
 def notifications(store, user_id, offset, failed):
     with store._connection() as db:
         rows = db.execute("""
-            SELECT q.task_id,q.day,q.result,q.updated,q.state,q.attempts,u.username
+            SELECT q.task_id,q.day,q.result,q.updated,q.state,q.attempts,u.username,q.user_id
             FROM delivery_queue q JOIN platform_users u ON u.id=q.user_id
             WHERE q.day>=? AND (? IS NULL OR q.user_id=?)
             AND (?=0 OR q.state IN ('failed','retry'))
@@ -83,8 +83,10 @@ def overview_details(db, daily, modules):
     # 工作台只看仍需处理的异常；历史失败保留在原记录中。
     issues = []
     rows = db.execute("""
-        SELECT s.user_id,u.username,s.task_id,s.status,s.notification_status,s.started_at
-        FROM scheduled_runs s JOIN platform_users u ON s.user_id=u.id
+        SELECT s.user_id,u.username,s.task_id,s.status,s.notification_status,s.started_at,
+               q.state AS delivery_state
+        FROM scheduled_runs s JOIN platform_users u ON u.id=s.user_id
+        LEFT JOIN delivery_queue q ON (q.user_id,q.task_id,q.day)=(s.user_id,s.task_id,s.day)
         WHERE s.day=? AND (s.status IN ('failed','missed','interrupted','partial') OR s.notification_status='failed')
         ORDER BY s.started_at DESC
     """, (day,)).fetchall()
@@ -101,7 +103,7 @@ def overview_details(db, daily, modules):
             if not coverage["bound"] or coverage["missing"]:
                 issues.append(dict(r, kind="schedule"))
         if r["notification_status"] == "failed":
-            issues.append(dict(r, kind="notification"))
+            issues.append(dict(r, kind="retry" if r["delivery_state"] in {"retry","sending"} else "notification"))
     for row in db.execute("""
         WITH recent AS (
           SELECT owner_id,task_id,credential_id,summary,status,account_id,batch_id,started_at,
@@ -110,10 +112,17 @@ def overview_details(db, daily, modules):
           FROM runs WHERE started_at>=?
         )
         SELECT DISTINCT u.id AS user_id,u.username,r.task_id,r.credential_id,c.name AS binding,
+               CASE WHEN r.summary LIKE '%超时%' THEN '请求超时'
+                    WHEN r.status='interrupted' THEN '执行中断'
+                    WHEN r.account_id='' THEN '账号查询失败'
+                    ELSE '签到失败' END AS reason,
+               CASE WHEN json_valid(a.metadata_json) THEN json_extract(a.metadata_json,'$.game_name') END AS game,
+               CASE WHEN json_valid(a.metadata_json) THEN json_extract(a.metadata_json,'$.region_name') END AS region,
                r.status,CASE WHEN r.summary LIKE '%登录已失效%' OR r.summary LIKE '%更新登录%'
                              THEN 'login' ELSE 'run' END AS kind
         FROM recent r JOIN platform_users u ON u.id=r.owner_id
         JOIN credentials c ON c.id=r.credential_id AND c.status='active'
+        LEFT JOIN accounts a ON a.id=r.account_id AND a.credential_id=r.credential_id
         WHERE r.pos=1 AND r.status IN ('failed','interrupted')
         AND NOT EXISTS (SELECT 1 FROM recent n WHERE n.credential_id=r.credential_id AND n.task_id=r.task_id
             AND n.started_at>r.started_at AND n.batch_id<>r.batch_id AND

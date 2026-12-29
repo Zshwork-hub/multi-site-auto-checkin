@@ -172,15 +172,22 @@ function scheduleEditor(module, task) {
   ], "保存时间", async feedback => {
     const time = read();
     const scheduled = enabled.checked;
-    await api("/api/admin/schedules/" + encodeURIComponent(task.task_id), "PUT", {
-      time, enabled: scheduled, expected_time: task.time, expected_enabled: task.scheduled
+    const previous = {time:task.time,enabled:task.scheduled};
+    const write = (next,expected)=>api("/api/admin/schedules/"+encodeURIComponent(task.task_id),"PUT",{
+      ...next,expected_time:expected.time,expected_enabled:expected.enabled
     });
+    const next = {time,enabled:scheduled};
+    await write(next,previous);
     task.time = time;
     task.scheduled = scheduled;
     form.restore();
-    notice(feedback, scheduled ? "已保存 · 每天 " + time : "定时已暂停");
-    renderSchedules(task.task_id, feedback.textContent);
+    if (form.closest("dialog")) byId("admin-dialog").close();
+    renderSchedules();
     renderOverview(protection);
+    feedbackToast(scheduled?"已保存 · 每天 "+time:"定时已暂停",async()=>{
+      await write(previous,next);
+      await refreshAdmin();
+    });
   });
   form.classList.add("schedule-editor");
   form.addEventListener("input", describe);
@@ -334,6 +341,8 @@ function showProfile(mode = "password") {
 async function showNotificationSettings() {
   try {
     const config = await api("/api/personal/notification");
+    if (!platformUser || privateView) return;
+    updateNotification(config);
     notificationForm(config);
   } catch (error) { notice(byId("platform-status"), error.message, true); }
 }
@@ -381,6 +390,7 @@ function notificationForm(config, message = "") {
     token.value = "";
     delete form.dataset.dirty;
     welcomeInfo = undefined;
+    updateNotification(saved);
     notificationForm(saved, "已保存");
     void showWelcome();
   });
@@ -391,6 +401,7 @@ function notificationForm(config, message = "") {
     try {
       const result = await api("/api/personal/notification/test", "POST");
       notice(feedback,result.message);
+      if (form.isConnected) { receipt.hidden=false; receipt.disabled=false; }
     } catch (error) { notice(feedback,error.message,true); }
     finally { test.disabled = false; }
   });
@@ -401,6 +412,7 @@ function notificationForm(config, message = "") {
       const saved = await api("/api/personal/notification", "DELETE");
       token.value = "";
       welcomeInfo = undefined;
+      updateNotification(saved);
       if (form.isConnected) notificationForm(saved,"已解除绑定");
     } catch (error) { notice(feedback,error.message,true); }
     finally { remove.disabled = false; }
@@ -415,7 +427,13 @@ function notificationForm(config, message = "") {
     change.textContent = "更换推送码";
     for (const radio of choices.querySelectorAll("input")) radio.checked = radio.value === config.mode;
   });
+  const receipt = button("我已收到",()=>{
+    receipt.hidden=true;
+    notice(feedback,"你已确认收到微信测试通知。");
+  });
+  receipt.hidden=true;
+  form.addEventListener("input",()=>{ receipt.hidden=true; });
   const actions = node("div","","actions");
-  if (config.configured) actions.append(test,remove);
+  if (config.configured) actions.append(test,receipt,remove);
   adminDialog("微信通知", form, actions);
 }

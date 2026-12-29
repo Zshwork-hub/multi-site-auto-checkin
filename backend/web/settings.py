@@ -52,6 +52,7 @@ class ScheduleInput(BaseModel):
 
 class TaskInput(BaseModel):
     enabled: bool
+    expected_enabled: bool | None = None
 
 
 class NotificationInput(BaseModel):
@@ -225,7 +226,10 @@ def set_task(task_id: str, payload: TaskInput, user: User = Depends(current_user
         settings.task_for(user, task_id)
     except KeyError:
         raise HTTPException(404, "找不到可用的任务") from None
-    settings.set_personal_task(user.id, task_id, payload.enabled)
+    try:
+        settings.set_personal_task(user.id, task_id, payload.enabled, expected=payload.expected_enabled)
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from None
     return {"status": "ok"}
 
 

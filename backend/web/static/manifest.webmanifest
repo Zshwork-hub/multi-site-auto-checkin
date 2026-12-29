@@ -1,0 +1,23 @@
+{
+  "name": "个人签到台",
+  "short_name": "签到台",
+  "lang": "zh-CN",
+  "id": "/",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#f4f7f5",
+  "theme_color": "#10644f",
+  "icons": [
+    {
+      "src": "/assets/mark.svg",
+      "type": "image/svg+xml",
+      "sizes": "any"
+    },
+    {
+      "src": "/assets/touch.png",
+      "type": "image/png",
+      "sizes": "192x192"
+    }
+  ]
+}

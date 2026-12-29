@@ -1,10 +1,10 @@
 # 多人签到台云端部署
 
-可使用 Oracle Cloud Always Free Linux 主机。开通时核对实例和存储的 Always Free 标记。免费实例受区域容量限制，低使用率实例也可能被回收。[Oracle 免费资源](https://docs.oracle.com/en-us/iaas/Content/FreeTier/freetier_topic-Always_Free_Resources.htm)
+初次使用请先读 [README](../README.md)。下文适用于一台 Linux 主机上的多人 Web 服务。建议先关闭调度验收，确认绑定和时间后再启用。
 
 ## 启动
 
-准备能使用 Docker Engine 和 Docker Compose v2 的主机，以及指向主机的域名。开放 TCP 80 和 443 供 Caddy 签发证书和提供 HTTPS。[Caddy 自动 HTTPS](https://caddyserver.com/docs/automatic-https)
+准备 Docker Engine、Docker Compose v2、Python 3 和指向主机的域名。开放 TCP 80 和 443 供 Caddy 签发证书和提供 HTTPS。[Caddy 自动 HTTPS](https://caddyserver.com/docs/automatic-https)
 
 检出包含 `compose.yaml` 的版本。在项目目录生成配置，再把示例域名改为实际域名。对已有部署，复用原来的配置和密钥。
 
@@ -32,11 +32,17 @@ docker compose ps
 
 ## 定时试运行
 
-在「管理台 → 模块与调度」配置开放范围、执行时间和定时开关。米游社默认 07:15。Aivalux 默认仅管理员可用，签到默认 07:15，红包预设 09:30，可独立启用。
+在「管理台 → 模块管理」配置开放范围、执行时间和定时开关。米游社默认 07:15。Aivalux 默认仅管理员可用，签到默认 07:15，红包预设 09:30，可独立启用。
 
-在 `.env` 中设置 `PLATFORM_SCHEDULER=1` 后重新创建容器。使用自动发布的部署按下文「发布新版」中的维护命令操作。每套数据库只运行一个调度实例，避免重复执行。
+在 `.env` 中设置 `PLATFORM_SCHEDULER=1` 后重新创建容器。直接从源码部署可执行 `docker compose up -d --build --wait`。使用自动发布的部署按下文「发布新版」中的维护命令操作。每套数据库只运行一个调度实例，避免重复执行。
 
 普通签到在计划后两小时内允许补跑，红包启动窗口为五分钟。同一用户的同一任务每天定时执行一次。若运行中断，页面会显示状态，用户可在确认站点结果后手动运行。当天已经启动过的任务在下一天使用修改后的时间。
+
+## 运行检查
+
+- 在「管理台 → 工作台」确认定时服务已开启，留意错过定时、通知失败或资源保护。等待用户更新登录和系统自动重试单独列出。
+- 用户可以在「今日 → 自动签到」核对下次计划，在「记录」按天和执行批次查询。手动补签只处理用户确认的当日角色，原定时记录仍保留。
+- 「运行维护」展示最近检查、队列、通知记录、管理操作和数据库大小。要在登录首页显示备案号，可在部署环境中设置 `PLATFORM_ICP_NUMBER`。
 
 ## 备份与恢复
 
@@ -64,9 +70,9 @@ docker compose up -d
 
 在准备上线的提交上创建并推送唯一的 `checkin-vX.Y.Z` 标签。普通分支推送只更新代码。
 
-```sh
-git tag checkin-v0.1.1
-git push origin refs/tags/checkin-v0.1.1
+```bash
+read -r -p '新版本标签（checkin-vX.Y.Z） ' tag
+git tag "$tag" && git push origin "refs/tags/$tag"
 ```
 
 在 GitHub Actions 查看「Publish check-in platform」。测试通过后，工作流构建 Linux amd64 镜像，并在 Releases 附上该版本的镜像摘要。首次发布时，在 GitHub Package settings 将镜像设为 Public，以便部署服务器匿名拉取。

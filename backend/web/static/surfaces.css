@@ -1,0 +1,209 @@
+/* 入口、对话框与二级设置使用和工作台一致的字号、留白和交互状态。 */
+.guest-links { display:none; }
+#welcome { padding:24px; background:linear-gradient(115deg,var(--hero),var(--hero-end)); }
+.welcome-note { display:flex; align-items:center; gap:13px; }
+.welcome-note .desk-line { padding:0; }
+.welcome-note .desk-pict { background:var(--surface); }
+.welcome-note .line-copy strong { font-size:20px; font-weight:700; }
+.welcome-actions a { display:inline-flex; align-items:center; min-height:44px; font-weight:600; text-decoration:none; }
+.welcome-actions button:last-child { margin-left:auto; background:transparent; padding-inline:3px; }
+#welcome .welcome-steps { margin:19px 0; }
+#welcome .welcome-steps li:not(.complete)::before { background:var(--surface); }
+@media(max-width:480px) {
+  #welcome { padding:18px; }
+  .welcome-note { align-items:flex-start; }
+  .welcome-actions { gap:9px; font-size:14px; }
+}
+body:has(#platform-auth:not([hidden])) .guest-links { display:flex; align-items:center; gap:14px; }
+.guest-links a { display:inline-flex; align-items:center; min-height:44px; gap:7px; font-weight:600; text-decoration:none; }
+main.frame:has(#platform-auth:not([hidden])) {
+  display:grid; min-height:calc(100svh - 158px); align-content:center;
+  padding-block:clamp(20px,5vh,60px);
+}
+#platform-auth {
+  width:min(100%,920px); margin-inline:auto; display:grid; align-items:center;
+  gap:clamp(35px,5vw,80px); grid-template-columns:minmax(0,1fr) minmax(368px,440px);
+}
+.auth-intro { padding:18px 0; }
+.auth-intro h2 { font-size:clamp(26px,3vw,34px); letter-spacing:-.04em; }
+.auth-intro p { margin-top:10px; color:var(--muted); line-height:1.7; }
+.auth-art { display:block; width:100%; max-width:400px; margin:32px 0 0 -12px; }
+.auth-panel { padding:clamp(22px,3vw,37px); box-shadow:0 10px 36px #17332808; min-width:0; }
+.auth-panel h1 { font-size:26px; }
+#auth-hint { margin:9px 0 22px; text-wrap:pretty; }
+#platform-login,.auth-field { display:grid; gap:16px; min-width:0; }
+.auth-field { gap:7px; }
+.auth-field input { min-height:48px; }
+.auth-field label { margin:0; }
+.auth-field .muted { font-size:13px; }
+.auth-actions { margin:-8px -9px -12px; display:flex; align-items:center; justify-content:space-between; gap:6px; }
+.auth-actions button { padding-inline:8px; }
+#forgot-password { color:var(--muted); font-weight:500; }
+#auth-submit { min-height:48px; font-size:16px; margin-top:5px; }
+#auth-status { margin-bottom:0; font-size:14px; }
+#auth-submit[aria-busy=true]::after { content:" …"; }
+.captcha-controls { display:flex; gap:8px; align-items:center; justify-content:space-between; min-height:54px; min-width:0; }
+.captcha-controls img { border-radius:10px; min-width:0; max-width:60%; object-fit:contain; }
+.captcha-controls button { padding-inline:10px; flex:none; }
+#back-to-top { border:1px solid var(--line); color:var(--accent); background:var(--surface); }
+#back-to-top .desk-icon { width:22px; height:22px; }
+input:not([type=checkbox],[type=radio]):focus,textarea:focus,select:focus { border-color:var(--accent); }
+input::placeholder,textarea::placeholder { color:var(--muted); opacity:.87; }
+@media(max-width:795px) {
+  main.frame:has(#platform-auth:not([hidden])) { min-height:0; padding-block:clamp(24px,6svh,60px) 32px; }
+  #platform-auth { grid-template-columns:100%; width:min(100%,440px); }
+  .auth-intro { display:none; }
+  .auth-panel h1 { font-size:24px; }
+}
+@media(max-width:520px) {
+  .auth-panel { padding:23px 20px 21px; }
+  #auth-hint { margin-bottom:16px; }
+  #platform-login { gap:13px; }
+  body:has(#platform-auth:not([hidden])) .guest-links { gap:5px; font-size:14px; }
+  .guest-links a .desk-icon { display:none; }
+}
+@media(max-height:760px) {
+  main.frame:has(#platform-auth:not([hidden])) { padding-block:16px; }
+}
+
+/* 统一信息层级，并让触屏上的“返回”、折叠与保存操作位置稳定。 */
+body:has(dialog[open]) { overflow:hidden; }
+.dialog-heading { padding-block:11px; align-items:center; gap:12px; }
+.dialog-heading form,.dialog-heading>button { flex:none; }
+.dialog-heading h2 { font-size:21px; min-width:0; letter-spacing:-.02em; }
+.dialog-heading .quiet { padding-inline:10px; min-width:50px; margin-right:-8px; white-space:nowrap; }
+.dialog-heading form { min-width:50px; }
+#admin-dialog:has(.profile-form) { min-height:min(638px,calc(100dvh - 28px)); }
+#login-dialog:has(.login-methods button:not([hidden])~button:not([hidden])) {
+  min-height:min(524px,calc(100dvh - 28px));
+}
+#login-dialog .dialog-body { flex:1; }
+#login-dialog:not(:has(#mihoyo-verification:not([hidden]))) .dialog-body { display:flex; flex-direction:column; }
+#login-dialog .qr-panel { flex:1; display:grid; align-content:center; justify-items:center; }
+#login-dialog .dialog-body>form { flex:none; }
+#login-dialog #sms-panel:not([hidden]) { gap:12px; }
+@media(max-height:620px) {
+  #login-dialog .dialog-body { scrollbar-gutter:stable; }
+}
+#login-dialog .qr-panel { padding-block:30px; text-wrap:balance; }
+#login-dialog form .muted { line-height:1.6; }
+#sms-panel>p { margin-top:3px; padding:12px 14px; border-radius:12px; background:var(--soft); line-height:1.6; }
+.dialog-body { padding-block:22px; }
+.dialog-body>.form-fields:first-child,.dialog-body>.facts:first-child { margin-top:0; }
+.dialog-body>.actions { justify-content:flex-end; margin-top:18px; }
+.dialog-body>.actions:empty { display:none; }
+.dialog-body>.actions .danger-link { margin-right:auto; }
+.dialog-body label,.dialog-body legend,.dialog-body .muted { font-size:14px; }
+.dialog-body>p,.entry-content>p,.item-list li { overflow-wrap:anywhere; }
+.dialog-body>.muted+p { margin-top:6px; }
+.dialog-body .token-heading .muted { font-weight:600; }
+.dialog-body .notice:empty:not(.fixed-hint) { display:none !important; }
+.dialog-body .form-fields .notice.fixed-hint:empty,.entry-content .form-fields .notice.fixed-hint:empty { display:none !important; }
+.dialog-body .form-fields .notice.fixed-hint:not(:empty) { margin:0; }
+.dialog-body>.batch-items>p:first-child,.dialog-body>.facts {
+  margin:0; padding:10px 15px; background:var(--ghost); border-radius:12px;
+}
+.dialog-body>.batch-items .batch-detail { padding-block:13px; }
+.batch-detail .box-heading { align-items:baseline; gap:8px; }
+.batch-detail .box-heading strong { font-size:15px; font-weight:600; }
+.dialog-body .batch-detail .muted { color:var(--muted); }
+.batch-detail:has(.status.failed,.status.interrupted) p.muted { color:var(--danger); }
+.batch-detail p:empty { display:none; }
+details>summary { width:100%; min-height:44px; display:flex; align-items:center; justify-content:space-between; gap:8px; list-style:none; overflow-wrap:anywhere; }
+details>summary::-webkit-details-marker { display:none; }
+details>summary::after {
+  content:""; width:7px; height:7px; border:solid currentColor; flex:none;
+  border-width:1.5px 1.5px 0 0; margin-right:5px; transform:rotate(135deg) translate(-1px,1px);
+}
+details[open]>summary::after { transform:rotate(-45deg) translate(-1px,1px); }
+details>summary:focus-visible { border-radius:6px; }
+#admin-operations .section-fold { margin:0; padding-block:4px; }
+#admin-operations .section-fold:first-of-type { border-top:0; }
+#admin-operations .section-fold>summary { color:var(--ink); }
+#admin-operations .section-fold[open]>summary { color:var(--accent); }
+#admin .history-row button,.dialog-body .history-row button { color:var(--accent); border:0; background:var(--ghost); }
+#admin .history-row button:hover,.dialog-body .history-row button:hover { background:var(--soft); }
+.history-row:has(+.section-fold) { padding-bottom:12px; }
+#admin-users .binding-group,.user-drawer .binding-group { font-size:16px; margin-top:18px; }
+#admin-users .binding-details,.user-drawer .binding-details { padding-block:4px; }
+.binding-details+.section-fold { margin-top:0; border-top:0; }
+.binding-summary .line-copy strong { color:var(--ink); font-size:15px; font-weight:650; }
+.binding-summary .line-copy span { font-size:13px; line-height:1.5; font-weight:400; }
+.binding-summary .entry-state.success { color:var(--muted); font-weight:500; }
+.binding-summary .entry-state::before { display:none; }
+.binding-summary .history-error { color:var(--danger); }
+.binding-summary .line-copy { overflow-wrap:anywhere; }
+.user-drawer .binding-summary { padding-block:9px; }
+#admin-users .binding-details[open],.user-drawer .binding-details[open] { padding-bottom:12px; }
+#admin-dialog-body .history-row-body,.entry-detail .history-row-body { overflow-wrap:anywhere; }
+#admin .entry-content>.form-fields:first-child { margin-top:0; }
+.delete-user-form .delete-confirm:not(:disabled),.delete-user-form .delete-confirm:hover:enabled { background:#a13633; border-color:#a13633; color:white; }
+#admin-dialog-body .danger-link { width:auto; border:0; justify-self:start; }
+#admin-dialog-body .danger-link:hover { background:var(--danger-bg); }
+#admin-dialog-body .save-row .primary { min-width:0; }
+#user-count:not(:empty) { padding-bottom:9px; font-size:14px; }
+.log-viewer>label { display:flex; min-height:44px; align-items:center; gap:8px; }
+.log-viewer>label input { margin:0; }
+#history .view-switch,#user-scope,#admin-dialog .view-switch:not(.segments),.login-methods {
+  display:flex; flex-wrap:nowrap; gap:3px; background:var(--line); border-radius:13px; padding:3px;
+}
+#history .view-switch,#user-scope { width:fit-content; }
+:is(#history-switch,#user-scope,.login-methods,#admin-dialog .view-switch:not(.segments)) button {
+  color:var(--muted); background:transparent; min-height:42px; padding-block:6px; flex:1; white-space:nowrap; border-radius:10px;
+}
+:is(#history-switch,#user-scope,.login-methods,#admin-dialog .view-switch:not(.segments)) button[aria-pressed=true] {
+  color:var(--accent); background:var(--surface); box-shadow:0 1px 4px #10352914;
+}
+#history .history-filters { align-items:center; }
+#history .history-filters label { min-height:44px; display:flex; align-items:center; margin:0; gap:7px; cursor:pointer; }
+#history .batch-list { padding-block:3px; }
+#history .batch-list time { margin-right:6px; }
+#history .batch-list .desk-line { padding-block:15px; }
+#history .batch-date { margin-top:22px; }
+#history #personal-schedule-issues { margin-top:12px; }
+.login-methods:not(:has(button:not([hidden]))) { display:none; }
+.qr-panel { padding:20px; background:linear-gradient(120deg,var(--hero),var(--hero-end)); }
+.qr-panel button { margin-top:14px; }
+#login-status:empty { display:none !important; }
+#login-dialog form>button.primary { min-height:46px; width:100%; }
+#login-dialog .dialog-body:has(#mihoyo-verification:not([hidden])) { padding-top:8px; }
+#login-dialog .dialog-body>form[hidden] { display:none; }
+.plan-preview p { min-height:1.6em; }
+.save-row button:not(.primary) { padding-inline:9px; }
+
+@media(max-width:760px) {
+  #history .view-switch,#user-scope { width:100%; }
+  .dialog-heading h2 { font-size:19px; }
+  .dialog-body { padding-block:17px; }
+  .dialog-body .actions>button { flex:1 1 auto; }
+  #login-dialog:not(:has(#mihoyo-verification:not([hidden]))),#walkthrough {
+    width:100%; max-width:100%; margin:auto auto 0; border-radius:19px 19px 0 0;
+    padding-bottom:env(safe-area-inset-bottom);
+  }
+  .dialog-body>.actions { margin-top:14px; }
+  #history .batch-list time { margin-right:1px; }
+  #history .batch-list .desk-line { gap:9px; }
+  #history .batch-list .entry-state { font-size:12px; }
+}
+@media(max-width:515px) {
+  #login-dialog .login-methods:has(button:not([hidden])) { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); }
+  #login-dialog .login-methods button { padding-inline:3px; }
+  #login-dialog .login-methods:not(:has(button:not([hidden])~button:not([hidden]))) button { grid-column:1/-1; }
+  #login-dialog:has(.login-methods button:not([hidden])~button:not([hidden])) { min-height:min(560px,calc(100dvh - 28px)); }
+  #login-dialog .qr-panel { padding:26px 14px; }
+  #account-toolbar:not(:has(select:not([hidden]))) .search-entry { min-width:0; }
+  #account-toolbar:not(:has(select:not([hidden]))) #account-order { font-size:0; width:44px; padding:0; gap:0; }
+  #account-order .desk-icon { width:19px; height:19px; }
+  .search-entry input { font-size:16px; }
+  .search-entry input::placeholder { font-size:14px; }
+}
+@media(max-width:365px) {
+  #user-scope button { padding-inline:5px; }
+  .dialog-body .time-select select { font-size:19px; }
+  .dialog-heading h2 { font-size:18px; }
+  #admin .history-row .status { font-size:12px; }
+}
+@media(prefers-reduced-motion:no-preference) {
+  dialog[open] { animation:sheet-in .14s ease-out; }
+  @keyframes sheet-in { from { opacity:.55; transform:translateY(8px); } }
+}

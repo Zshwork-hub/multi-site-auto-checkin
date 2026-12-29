@@ -50,7 +50,13 @@ function renderPlatformForms(data) {
     const form = settingForm(controls, "保存" + title, async feedback => {
       const changes = read();
       if (changes.maintenance && !policy.maintenance && !window.confirm("维护期间普通用户不能登录，定时任务暂停。确认开启？")) return;
+      const previous = Object.fromEntries(Object.keys(changes).map(k=>[k,policy[k]]));
       await savePolicySection(data, key, changes);
+      const version = data.versions[key];
+      feedbackToast(title+"已保存",async()=>{
+        await api("/api/admin/protection","PATCH",{section:key,version,changes:previous});
+        await refreshAdmin();
+      });
       form.restore();
       renderOverview(data);
       notice(feedback, "已保存");
@@ -78,7 +84,7 @@ async function savePolicySection(data, key, changes) {
 }
 
 // 每个角色单独取当日最新结果，补签的小批次不能覆盖其他角色的成功记录。
-function bindingResult(binding, roles, rows) {
+function bindingResult(binding, roles, rows, includePaused=false) {
   const recent = new Map();
   for (const row of rows) {
     if (!recent.has(row.account_id)) recent.set(row.account_id, row);
@@ -90,21 +96,22 @@ function bindingResult(binding, roles, rows) {
   const done = targets.filter(row => row?.status === "success").length;
   const missing = roles.filter((_, i) => !targets[i]);
   const busy = relevant.some(row => row.status === "running");
-  const status = !binding.enabled ? "paused" : busy ? "running"
+  const status = !binding.enabled && !includePaused ? "paused" : busy ? "running"
     : failed.length ? (done ? "partial" : "failed")
     : roles.length && done === roles.length ? "success"
     : done ? "partial" : missing.length ? "pending"
     : relevant.length && relevant.every(row => row.status === "skipped") ? "skipped" : "pending";
   const excluded = new Set(rows.filter(row => row.status !== "failed").map(row => row.account_id));
-  const eligible = roles.filter(role => !excluded.has(role.account_id)).length;
-  return { status, failed, done, missing, roles, busy, binding, eligible, byRole: recent };
+  const candidates = binding.enabled ? roles.filter(role => !excluded.has(role.account_id)) : [];
+  return { status, failed, done, missing, roles, busy, binding, targets:candidates, eligible:candidates.length, byRole: recent };
 }
 
 function taskResult(task, bindings) {
   const rows = todayRuns.filter(row => row.task_id === task.task_id);
-  const states = bindings.filter(b => b.enabled).map(b => bindingResult(b,
-    profiles.filter(role => role.credential_id === b.credential_id),
-    rows.filter(row => row.credential_id === b.credential_id)));
+  // 暂停只影响后续执行，已写入的今日成绩仍可查看。
+  const states = bindings.filter(b => b.enabled || rows.some(r=>r.credential_id===b.credential_id))
+    .map(b => bindingResult(b,profiles.filter(role => role.credential_id === b.credential_id),
+      rows.filter(row => row.credential_id === b.credential_id),true));
   const issues = states.flatMap(s => s.failed);
   const completed = states.filter(s => s.status === "success").length;
   const done = states.some(s => s.done);
@@ -114,8 +121,8 @@ function taskResult(task, bindings) {
   return { states, issues, completed, status, rows };
 }
 
-function beijingDay() {
-  return new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Shanghai" }).format(new Date());
+function beijingDay(date = new Date()) {
+  return new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Shanghai" }).format(date);
 }
 
 let lastUpdate = 0, loadedDay = "", refreshing = false;
@@ -123,7 +130,7 @@ async function refreshVisible(force = false) {
   if (!platformUser || document.hidden || refreshing || running || pending.size ||
       document.querySelector("dialog[open]") || byId("workspace").hidden ||
       (byId("today").hidden && byId("accounts").hidden)) return;
-  if (!force && document.querySelector(".panes :active, .toolbar select:focus")) return;
+  if (!force && document.querySelector(".panes :active, .toolbar select:focus, #account-search:focus, #today-tasks :active")) return;
   const request = workspaceRequest;
   const busy = Object.values(scheduledToday).some(s => s.status === "running") || todayRuns.some(r => r.status === "running");
   const midnight = loadedDay !== beijingDay();
@@ -194,10 +201,10 @@ function logViewer(path, kind, failed = false) {
       if (!rows.length && !start) list.append(empty(filter.checked ? "最近 7 天没有失败通知" : "最近 7 天暂无记录"));
       for (const r of rows) {
         if (kind === "audit") {
-          list.append(adminRow(r.action, [r.target, r.username, stamp(r.created * 1000)].filter(Boolean).join(" · ")));
+          list.append(adminRow(r.action, [!privateView && r.target, privateView ? "管理员" : r.username, stamp(r.created * 1000)].filter(Boolean).join(" · ")));
         } else {
           const tag = deliveryLabels[r.state] || r.state;
-          const name = (kind === "admin" ? r.username + " · " : "") + taskLabel(r.task_id);
+          const name = (kind === "admin" ? userLabel(r) + " · " : "") + taskLabel(r.task_id);
           const row = adminRow(name, [r.day, statusLabels[r.result], r.attempts ? "尝试 " + r.attempts + " 次" : "", stamp(r.updated * 1000)]
             .filter(Boolean).join(" · "), node("span", tag, "status " + (["failed","retry"].includes(r.state) ? "failed" : "")));
           list.append(row);
@@ -257,24 +264,7 @@ function auditFold(title, path, kind) {
   return details;
 }
 
-function problemGroups(issues, root) {
-  const kinds = {login:"登录失效", run:"账号执行异常", schedule:"定时任务异常", notification:"通知提交失败"};
-  for (const [kind, label] of Object.entries(kinds)) {
-    const matches = issues.filter(r => r.kind === kind);
-    if (!matches.length) continue;
-    const rows = matches.map(issue => {
-      const action = kind === "notification" ? button("查看通知", () =>
-        adminDialog("通知提交失败", logViewer("/api/admin/notifications?owner=" + encodeURIComponent(issue.user_id), "admin", true)))
-        : button("查看用户", () => inspectPlatformUser(issue.user_id, issue.credential_id));
-      return adminRow(["用户 " + issue.username, issue.binding && "账号 " + issue.binding].filter(Boolean).join(" · "),
-        [taskLabel(issue.task_id), kind === "notification" ? "提交失败" : statusLabels[issue.status]].filter(Boolean).join(" · "), action);
-    });
-    const group = fold(label + " · " + matches.length, rows, matches.length < 3);
-    group.dataset.issue = kind;
-    group.classList.add("issue-group");
-    root.append(group);
-  }
-}
+
 
 let welcomeInfo;
 async function showWelcome() {
@@ -304,39 +294,85 @@ async function showWelcome() {
       renderToday();
     } catch (error) { notice(byId("today-status"),error.message,true); hide.disabled = false; }
   });
-  const first = button("绑定账号", () => { location.hash = "#accounts"; });
+  const available = catalog.filter(module=>module.audience!=="paused");
+  const first = available.length===1 ? button("绑定"+available[0].display_name,()=>openLogin(null,available[0]))
+    : button("选择签到模块",()=>{location.hash="#accounts";});
+  first.disabled = !available.length;
   const second = button("检查定时设置", () => {
-    const state = paneState("today-tasks");
-    if (state.select && state.key) state.select(state.key, true);
+    if (selectedTask) showTaskSettings();
     else location.hash = "#accounts";
   });
-  const third = button("配置通知", showNotificationSettings);
+  const third = button("配置通知", ()=>{ if (!revealRequired()) void showNotificationSettings(); });
   const steps = node("ol", "", "welcome-steps");
   for (const [title, done] of [["绑定账号", bound], ["确认定时计划", planned], ["微信通知（可选）", welcomeInfo.push]]) {
     steps.append(node("li", title, done ? "complete" : ""));
   }
   const controls = node("div", "", "welcome-actions");
-  controls.append(!bound ? first : !planned ? second : third, hide);
-  root.replaceChildren(node("h2", "开始使用"), steps, controls);
+  const guide = node("a","使用手册");
+  guide.href = "/assets/guide.html#bind";
+  guide.target = "_blank";
+  guide.rel = "noopener";
+  controls.append(!bound ? first : !planned ? second : third, guide, hide);
+  const intro = node("div","","welcome-note");
+  const summary = !bound ? available.length ? "绑定后会自动查询已有角色，可随时添加其他账号。" :
+    "暂时没有可绑定的模块，请联系管理员。" : !planned ? "确认任务和账号已启用，再核对下一次执行时间。" :
+    "定时计划已开启，可按需接收微信提醒。";
+  intro.append(pict(bound?"clock":"people"),deskLine(!bound?"绑定第一个账号":"完成设置",summary));
+  root.replaceChildren(intro, steps, controls);
+  if (!bound) renderToday();
 }
 
-async function runMakeup(task, feedback) {
+function confirmMakeup(entry, state) {
+  const credentialId = state?.binding.credential_id;
+  const targets = (state ? [state] : entry.states).flatMap(item =>
+    item.targets.map(role => ({role, binding:item.binding})));
+  if (!targets.length || running || pending.size) return;
+  const selection = {day:loadedDay, roles:targets.map(item=>item.role.account_id)};
+  const list = node("ul","","target-roles");
+  for (const {binding,role} of targets) {
+    const label = [bindingLabel(binding),roleTitle(role),!privateView && role.name].filter(Boolean);
+    list.append(node("li",label.join(" · ")));
+  }
+  const cancel = button("取消",()=>byId("admin-dialog").close());
+  const submit = actionButton("确认补签",()=>{
+    byId("admin-dialog").close();
+    void runMakeup(entry.task,credentialId,selection);
+  },"primary");
+  const actions = node("div","","actions");
+  actions.append(cancel,submit);
+  adminDialog("补签 "+targets.length+" 个角色",node("p",entry.task.name),list,
+    node("p","只处理上面列出的角色。已成功、执行中、跳过或结果未确认的角色不会重复执行。","muted"),actions);
+}
+
+async function runMakeup(task, credentialId, selection) {
   if (running || pending.size) return;
-  if (!window.confirm("只补签今天未完成的角色。已成功、执行中、跳过和结果未确认的角色会被排除。继续？")) return;
   running = true;
+  makeupTask = task.task_id;
+  if (credentialId) refreshedLogins.delete(credentialId);
+  else refreshedLogins.clear();
   taskMessages.delete(task.task_id);
-  notice(feedback, "正在核对并补签…");
+  const activate = () => { if (platformUser) { renderToday(); renderAccounts(); } };
+  const showError = message => {
+    taskMessages.set(task.task_id,message);
+    if (credentialId) runMessages.set(credentialId,{status:"failed",message});
+  };
+  for (const c of credentials.filter(c => credentialId ? c.credential_id === credentialId : c.module_id === task.module_id)) {
+    runMessages.delete(c.credential_id);
+    roleMessages.delete(c.credential_id);
+  }
+  activate();
   try {
-    const report = await api("/api/tasks/" + encodeURIComponent(task.task_id) + "/run?makeup=true", "POST");
-    if (report.status === "failed") taskMessages.set(task.task_id, report.message);
+    const query = new URLSearchParams({makeup:"true"});
+    if (credentialId) query.set("credential_id",credentialId);
+    const report = await api("/api/tasks/"+encodeURIComponent(task.task_id)+"/run?"+query,"POST",selection);
+    if (report.status==="failed") showError(report.message);
+    else feedbackToast(resultText(report.message,"补签请求已完成"));
     await loadAccounts();
     await loadToday();
-    if (report.status !== "failed") notice(byId("today-status"), report.message);
-  } catch (error) {
-    taskMessages.set(task.task_id, error.message);
-    notice(feedback,error.message,true);
-  } finally {
+  } catch (error) { if (platformUser) showError(error.message); }
+  finally {
     running = false;
-    if (platformUser) { renderToday(); renderAccounts(); }
+    makeupTask = "";
+    activate();
   }
 }

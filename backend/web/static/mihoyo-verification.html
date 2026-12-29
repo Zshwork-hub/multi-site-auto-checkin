@@ -3,12 +3,18 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>米游社安全验证</title>
   <script src="/assets/mihoyo-verification.js" defer></script>
   <style>
-    body { margin: 0; color: #172b28; font: 500 15px/1.5 "Microsoft YaHei", "PingFang SC", system-ui, sans-serif; }
-    button { min-height: 44px; margin: 4px 16px; padding: 9px 16px; border: 1px solid #17634f; border-radius: 10px; background: #17634f; color: white; font: inherit; cursor: pointer; }
+    body { margin: 0; color: #172d28; font: 500 15px/1.5 "Microsoft YaHei", "PingFang SC", system-ui, sans-serif; }
+    button { min-height: 46px; width: calc(100% - 32px); margin: 4px 16px; padding: 9px 16px; border: 1px solid #10644f; border-radius: 10px; background: #10644f; color: white; font: inherit; font-weight: 650; cursor: pointer; }
     button:disabled { background: #e6eeea; border-color: #d5e2d9; color: #4b6258; cursor: default; }
-    button:focus-visible { outline: 2px solid #17634f; outline-offset: 2px; }
+    button:focus-visible { outline: 2px solid #10644f; outline-offset: 2px; }
+    @media (prefers-color-scheme: dark) {
+      button { background: #176b54; }
+      button:disabled { background: #20322c; border-color: #30443d; color: #b3c8bf; }
+      button:focus-visible { outline-color: #8ddbb6; }
+    }
   </style>
 </head>
 <body>

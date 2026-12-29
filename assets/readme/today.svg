@@ -1,23 +1,30 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="306" viewBox="0 0 1200 306" role="img" aria-labelledby="title desc">
-  <title id="title">个人签到台 · 米游社定时任务示例</title>
-  <desc id="desc">每天北京时间 07:15，服务器为两个绑定账号执行签到。完成后在今日查看进度。</desc>
-  <rect width="1200" height="306" rx="24" fill="#f4f6f2"/>
-  <g font-family="system-ui, PingFang SC, Microsoft YaHei, sans-serif">
-    <g fill="#172b28">
-      <text x="58" y="116" font-size="78" font-weight="700">个人签到台</text>
-      <text x="62" y="185" font-size="36" fill="#4d615a">多账号 · 定时签到</text>
-      <path d="M64 239h326" stroke="#17634f" stroke-width="4" stroke-linecap="round"/>
-      <circle cx="64" cy="239" r="8" fill="#17634f"/>
-      <circle cx="390" cy="239" r="8" fill="#17634f"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="322" viewBox="0 0 1200 322" role="img" aria-labelledby="title desc">
+  <title id="title">个人签到台 · 多账号定时签到</title>
+  <desc id="desc">米游社示例。三个账号下已有七个角色完成签到，还剩一个原神世界树角色可补签。</desc>
+  <rect width="1200" height="322" rx="26" fill="#f4f7f5"/>
+  <g font-family="system-ui, -apple-system, PingFang SC, Microsoft YaHei, sans-serif" fill="#172d28">
+    <g id="brand" transform="translate(56 73)">
+      <rect width="66" height="66" rx="20" fill="#10644f"/>
+      <path d="M15 24a20 20 0 0 1 29-9" fill="none" stroke="#a8e7bc" stroke-width="5" stroke-linecap="round"/>
+      <path d="m16 36 12 12 23-26" fill="none" stroke="#fff" stroke-width="7" stroke-linejoin="round" stroke-linecap="round"/>
+      <text x="86" y="58" font-size="68" font-weight="700">个人签到台</text>
+      <text y="130" font-size="40" font-weight="600">多账号定时签到</text>
+      <text y="178" font-size="28" fill="#526861">七日周历 · 角色补签 · 微信通知</text>
     </g>
-    <g transform="translate(548 36)">
-      <rect width="612" height="234" rx="24" fill="#fff"/>
-      <text x="36" y="70" font-size="39" font-weight="700" fill="#172b28">米游社</text>
-      <text x="574" y="69" font-size="36" text-anchor="end" fill="#4d615a">07:15</text>
-      <path d="M38 104h536" stroke="#f4f6f2" stroke-width="5"/>
-      <circle cx="69" cy="169" r="34" fill="#17634f"/>
-      <path d="M52 169l12 12 23-25" stroke="#fff" stroke-width="7" fill="none" stroke-linejoin="round" stroke-linecap="round"/>
-      <text x="128" y="185" font-size="44" fill="#17634f" font-weight="600">已完成 2/2 个账号</text>
+    <g id="example" transform="translate(532 40)">
+      <rect width="622" height="242" rx="22" fill="#e4f3ea" stroke="#cde4d7" stroke-width="2"/>
+      <g id="progress" transform="translate(116 121)">
+        <g fill="none" stroke-width="13" stroke-linecap="round" transform="rotate(-84)">
+          <circle r="82" stroke="#258664" stroke-dasharray="44 20.403"/>
+          <circle r="82" transform="rotate(-45)" stroke="#d88329" stroke-dasharray="44 520"/>
+        </g>
+        <text text-anchor="middle" y="16" font-size="50" font-weight="700" fill="#10644f">7/8</text>
+      </g>
+      <g transform="translate(244 73)">
+        <text font-size="28" fill="#10644f" font-weight="600">米游社 · 3 个账号</text>
+        <text y="63" font-size="45" font-weight="700">还差 1 个角色</text>
+        <text y="119" font-size="30" fill="#526861">原神 · 世界树 · 待补签</text>
+      </g>
     </g>
   </g>
 </svg>

@@ -2,84 +2,140 @@
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+  <meta name="theme-color" content="#10644f">
   <title>个人签到台</title>
-  <link rel="stylesheet" href="/assets/styles.css?v=12">
-  <link rel="stylesheet" href="/assets/controls.css?v=12">
-  <script src="/assets/panes.js?v=11" defer></script>
-  <script src="/assets/forms.js?v=11" defer></script>
-  <script src="/assets/workspace.js?v=11" defer></script>
-  <script src="/assets/app.js?v=12" defer></script>
+  <link rel="icon" href="/assets/mark.svg" type="image/svg+xml">
+  <link rel="manifest" href="/assets/manifest.webmanifest">
+  <link rel="apple-touch-icon" href="/assets/touch.png">
+  <script src="/assets/appearance.js?v=13"></script>
+  <link rel="stylesheet" href="/assets/styles.css?v=13">
+  <link rel="stylesheet" href="/assets/controls.css?v=13">
+  <link rel="stylesheet" href="/assets/dashboard.css?v=13">
+  <link rel="stylesheet" href="/assets/surfaces.css?v=13">
+  <script src="/assets/panes.js?v=13" defer></script>
+  <script src="/assets/forms.js?v=13" defer></script>
+  <script src="/assets/workspace.js?v=13" defer></script>
+  <script src="/assets/interface.js?v=13" defer></script>
+  <script src="/assets/dashboard.js?v=13" defer></script>
+  <script src="/assets/activity.js?v=13" defer></script>
+  <script src="/assets/admin-ui.js?v=13" defer></script>
+  <script src="/assets/app.js?v=13" defer></script>
 </head>
 <body>
   <header id="workspace-header" class="masthead">
     <div class="frame masthead-inner">
-      <a class="brand" href="/">个人签到台</a>
-      <nav id="workspace-nav" aria-label="页面导航" hidden>
-        <a href="#today" id="today-link" hidden>今日</a>
-        <a href="#accounts">账号</a>
-        <a href="#history" aria-label="运行记录"><span class="wide-word">运行</span>记录</a>
-        <a href="#admin" id="admin-link" aria-label="管理台" hidden>管理<span class="wide-word">台</span></a>
-        <details id="workspace-menu" class="workspace-menu">
-          <summary>更多</summary>
-          <div class="workspace-menu-items">
-            <button id="profile-settings" type="button" hidden>账号与安全</button>
-            <button id="notification-settings" type="button" hidden>通知设置</button>
-            <a href="/assets/guide.html">使用指南</a>
-            <button id="sign-out" type="button" hidden>退出登录</button>
-          </div>
-        </details>
+      <a class="brand" href="/"><img src="/assets/mark.svg" alt="" width="36" height="36">个人签到台</a>
+      <div class="guest-links">
+        <a href="/assets/guide.html" target="_blank" rel="noopener" data-icon="book">使用手册</a>
+        <button type="button" class="icon-button" id="guest-theme" aria-label="外观设置" title="外观设置"></button>
+      </div>
+      <nav id="workspace-nav" aria-label="主要导航" hidden>
+        <a href="#today" id="today-link" data-icon="today" hidden>今日</a>
+        <a href="#accounts" data-icon="people">账号</a>
+        <a href="#history" aria-label="运行记录" data-icon="history">记录</a>
+        <a href="#admin" id="admin-link" data-icon="dashboard" hidden>管理台</a>
       </nav>
+      <div id="workspace-tools" class="nav-tools" hidden>
+        <a id="mobile-admin" class="quiet-link" href="#admin" hidden>管理台</a>
+        <button id="privacy-button" type="button" class="icon-button" aria-pressed="false" aria-label="隐私模式"></button>
+        <button id="theme-button" type="button" class="icon-button" aria-label="外观设置" title="外观设置"></button>
+        <a href="#mine" id="mine-link" aria-label="我的设置"></a>
+      </div>
     </div>
   </header>
 
+  <nav id="bottom-nav" aria-label="底部导航" hidden>
+    <a href="#today" data-icon="today">今日</a>
+    <a href="#accounts" data-icon="people">账号</a>
+    <a href="#history" data-icon="history">记录</a>
+    <a href="#mine" data-icon="person">我的</a>
+  </nav>
+  <div id="feedback-toast" role="status" aria-live="polite" hidden></div>
   <main class="frame">
-    <section id="platform-auth" class="panel auth-panel" hidden>
-      <h1 id="auth-title">登录签到台</h1>
-      <form id="platform-login">
-        <label id="platform-name-label" for="platform-name">用户名</label>
-        <input id="platform-name" autocapitalize="off" spellcheck="false" autocomplete="username" required maxlength="40">
-        <label for="platform-password">密码</label>
-        <input id="platform-password" type="password" autocomplete="current-password" required maxlength="128">
-        <p id="password-hint" class="muted" hidden>请使用至少 12 个字符。</p>
-        <div id="signup-check" hidden>
-          <label for="captcha-answer">图形验证码</label>
-          <div class="captcha-controls">
-            <img id="captcha-image" alt="五位验证码" width="172" height="54" hidden>
-            <button type="button" id="captcha-refresh">换一张</button>
+    <section id="platform-auth" aria-labelledby="auth-title" hidden>
+      <div class="auth-intro">
+        <h2>多账号签到，一处查看</h2>
+        <p>服务器每天按计划执行，遇到异常时用微信提醒。</p>
+        <svg class="auth-art" viewBox="0 0 420 228" fill="none" aria-hidden="true">
+          <rect x="52" y="40" width="310" height="174" rx="21" fill="var(--fresh)" opacity=".09" transform="rotate(-5 207 127)"/>
+          <rect x="46" y="24" width="316" height="180" rx="20" fill="var(--surface)" stroke="var(--line)"/>
+          <path d="M47 67h315" stroke="var(--line)"/>
+          <path d="M95 15v20m218-20v20" stroke="var(--fresh)" stroke-width="10" stroke-linecap="round"/>
+          <g stroke-linecap="round" stroke-width="8">
+            <circle cx="132" cy="135" r="43" stroke="var(--fresh)" stroke-dasharray="8.4 4.1" pathLength="100" transform="rotate(-83 132 135)"/>
+            <path d="m114 135 12 12 23-26" stroke="var(--accent)" stroke-linejoin="round"/>
+            <path d="M214 110h84" stroke="var(--fresh)"/>
+            <path d="M214 136h114m-114 26h60" stroke="var(--dial-track)"/>
+          </g>
+          <circle cx="356" cy="178" r="43" fill="var(--ground)"/>
+          <circle cx="356" cy="178" r="37" fill="var(--button)"/>
+          <path d="M356 157v22l14 8" stroke="white" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+          <path d="M27 96v24m-12-12h24M386 50v14m-7-7h14" stroke-linecap="round" stroke="var(--gold)" stroke-width="4"/>
+        </svg>
+      </div>
+      <div class="panel auth-panel">
+        <h1 id="auth-title">登录签到台</h1>
+        <p class="muted" id="auth-hint">使用签到台账号登录，进入后再绑定游戏账号。</p>
+        <form id="platform-login">
+          <div class="auth-field" id="auth-username">
+            <label id="platform-name-label" for="platform-name">用户名</label>
+            <input id="platform-name" autocapitalize="off" spellcheck="false" autocomplete="username" required maxlength="40">
           </div>
-          <input id="captcha-answer" autocomplete="off" placeholder="输入图中字符，不分大小写" maxlength="5">
-        </div>
-        <p id="auth-status" class="notice fixed-hint" role="status"></p>
-        <div class="actions">
+          <div class="auth-field">
+            <label for="platform-password" id="platform-password-label">密码</label>
+            <input id="platform-password" type="password" autocomplete="current-password" required maxlength="128">
+            <p id="password-hint" class="muted" hidden></p>
+          </div>
+          <div class="auth-field" id="signup-check" hidden>
+            <label for="captcha-answer">图形验证码</label>
+            <div class="captcha-controls">
+              <img id="captcha-image" alt="五位验证码" width="172" height="54" hidden>
+              <button type="button" id="captcha-refresh">换一张</button>
+            </div>
+            <input id="captcha-answer" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="输入图中字符，不分大小写" maxlength="5">
+          </div>
+          <p id="auth-status" class="notice" role="status"></p>
           <button id="auth-submit" type="submit" class="primary">登录</button>
-          <button id="auth-switch" type="button">立即注册</button>
-          <a href="/assets/guide.html" target="_blank" rel="noopener">使用指南</a>
-        </div>
-      </form>
+          <div class="auth-actions">
+            <button id="auth-switch" type="button" class="quiet">立即注册</button>
+            <button type="button" class="quiet" id="forgot-password">忘记密码？</button>
+          </div>
+        </form>
+      </div>
     </section>
     <p class="notice" id="platform-status" role="status">正在加载签到台…</p>
     <div id="workspace" hidden>
     <section id="today" class="today-panel" aria-labelledby="today-title" hidden>
       <div class="section-heading">
-        <h1 id="today-title">今日签到</h1>
-        <div class="actions"><span id="today-date" class="muted">北京时间</span>
-          <button type="button" id="refresh-today">刷新</button></div>
+        <div class="desk-title">
+          <h1 id="today-title">今日签到</h1><span id="today-date" class="muted">北京时间</span>
+          <button type="button" id="refresh-today" class="icon-button" aria-label="刷新今日签到" data-icon="refresh"></button>
+        </div>
+        <div class="view-switch segments" id="today-view" role="group" aria-label="今日视图">
+          <button type="button" data-view="week" data-icon="today">周历</button>
+          <button type="button" data-view="account" data-icon="people">按账号</button>
+          <button type="button" data-view="timeline" data-icon="clock">时间线</button>
+        </div>
       </div>
-      <div class="day-meta"><p id="today-summary"></p><p id="today-updated" class="muted"></p></div>
       <p id="today-status" class="notice" role="status"></p>
       <aside id="welcome" class="panel" hidden></aside>
       <div id="today-tasks"></div>
+      <p class="muted last-update" id="today-updated"></p>
     </section>
     <section id="accounts" aria-labelledby="accounts-title">
       <div class="section-heading">
         <div>
-          <h2 id="accounts-title">米游社账号</h2>
+          <h2 id="accounts-title">我的账号</h2>
           <p id="account-count" class="muted">正在读取账号…</p>
         </div>
         <button id="add-account" class="primary" type="button">绑定账号</button>
       </div>
       <div id="account-toolbar" class="toolbar">
+        <label class="search-entry" data-icon="search">
+          <input id="account-search" type="search" maxlength="80" autocomplete="off" aria-label="搜索账号、游戏或区服" placeholder="搜索账号或游戏">
+        </label>
+        <button type="button" id="account-order" aria-label="排序" title="账号排序" data-icon="sort">排序</button>
         <div class="toolbar-filters">
           <select id="module-select" aria-label="签到模块" hidden></select>
           <select id="task-select" aria-label="签到任务" hidden></select>
@@ -106,9 +162,11 @@
       <div id="push-log" hidden></div>
       <div id="checkin-log">
       <div class="history-filters">
+        <select id="history-date" aria-label="按日期筛选"><option value="">全部日期</option></select>
         <select id="history-account" aria-label="按绑定账号筛选"><option value="">全部账号</option></select>
         <select id="history-task" aria-label="按任务筛选"><option value="">全部任务</option></select>
         <label><input id="history-failed" type="checkbox"> 仅看失败</label>
+        <button id="clear-filters" type="button" class="quiet" hidden>清除筛选</button>
       </div>
       <p id="history-status" class="notice" role="status"></p>
       <div id="run-list" aria-busy="true"></div>
@@ -119,11 +177,31 @@
       </details>
       </div>
     </section>
+    <section id="mine" hidden aria-labelledby="mine-title">
+      <div class="section-heading"><h1 id="mine-title">我的</h1></div>
+      <div class="profile-grid">
+        <section class="panel">
+          <div id="my-identity"></div>
+          <button type="button" id="profile-settings" class="profile-row" data-icon="lock" hidden>账号与安全</button>
+          <button type="button" id="notification-settings" class="profile-row" data-icon="bell" hidden>通知设置</button>
+          <button type="button" id="privacy-setting" class="profile-row" role="switch" aria-checked="false" data-icon="eye">隐私模式</button>
+          <button type="button" id="sign-out" class="profile-row" data-icon="logout" hidden>退出登录</button>
+        </section>
+        <section class="panel">
+          <h2>偏好与帮助</h2>
+          <div id="theme-select"></div>
+          <a class="profile-row" href="/assets/guide.html" data-icon="book" target="_blank" rel="noopener">使用手册</a>
+          <button type="button" class="profile-row" id="install-help" data-icon="phone">添加到主屏幕</button>
+          <button type="button" class="profile-row" id="recent-changes" data-icon="star">最近更新</button>
+        </section>
+      </div>
+    </section>
     </div>
     <section id="admin" hidden>
       <div class="section-heading">
-        <h1>平台管理</h1>
-        <button id="refresh-admin" type="button">刷新</button>
+        <h1 id="admin-title">工作台</h1>
+        <span id="service-status" class="muted"></span>
+        <button id="refresh-admin" type="button" class="icon-button" data-icon="refresh" aria-label="刷新管理台" title="刷新管理台"></button>
       </div>
       <div class="admin-nav" role="group" aria-label="管理功能">
         <button type="button" data-admin-view="admin-overview" aria-controls="admin-overview" aria-pressed="true">工作台</button>
@@ -131,6 +209,7 @@
         <button type="button" data-admin-view="admin-schedules" aria-controls="admin-schedules" aria-pressed="false">模块<span>管理</span></button>
         <button type="button" data-admin-view="admin-platform" aria-controls="admin-platform" aria-pressed="false"><span>平台</span>设置</button>
         <button type="button" data-admin-view="admin-operations" aria-controls="admin-operations" aria-pressed="false">运行<span>维护</span></button>
+        <a href="#today" class="admin-return" data-icon="right">回到签到台</a>
       </div>
       <p class="notice" id="admin-status" role="status"></p>
       <section id="admin-overview" class="panel admin-panel"></section>
@@ -163,7 +242,7 @@
   </main>
   <!-- ICP -->
 
-  <button id="back-to-top" type="button" hidden><span aria-hidden="true">↑</span> 返回顶部</button>
+  <button id="back-to-top" class="icon-button" type="button" hidden data-icon="up" title="返回顶部" aria-label="返回顶部"></button>
 
   <dialog id="login-dialog" aria-labelledby="login-title">
     <div class="dialog-heading">
@@ -200,6 +279,7 @@
           <button id="send-mihoyo-code" type="button">发送验证码</button>
         </div>
       </div>
+      <p class="muted">请使用已绑定米游社的手机号。完成安全验证后，输入收到的 6 位短信验证码。</p>
       <div id="mihoyo-code-field" hidden>
         <label for="mihoyo-code">短信验证码（6 位）</label>
         <input id="mihoyo-code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="[0-9]{6}" aria-describedby="code-hint" required disabled>

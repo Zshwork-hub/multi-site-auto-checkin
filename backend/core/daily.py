@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 import logging
 import time
 from pathlib import Path
@@ -24,6 +24,10 @@ LOGGER = logging.getLogger("checkin.daily")
 
 class TaskBusy(RuntimeError):
     pass
+
+
+class MakeupChanged(RuntimeError):
+    """确认后日期或待补签角色发生变化。"""
 
 
 class ScheduleUnavailable(KeyError):
@@ -77,7 +81,8 @@ class DailyTasks:
         self.pool.shutdown(wait=True)
         self.notifier.shutdown(wait=True)
 
-    def run(self, user: User, task_id: str, credential_id: str | None = None, *, scheduled_at=None, makeup=False) -> ExecutionReport:
+    def run(self, user: User, task_id: str, credential_id: str | None = None, *, scheduled_at=None,
+            makeup=False, confirmed_roles: list[str] | None = None, confirmed_day: date | None = None) -> ExecutionReport:
         try:
             task = self.settings.task_for(user, task_id)
         except KeyError as exc:
@@ -112,6 +117,10 @@ class DailyTasks:
                     raise KeyError(credential_id)
                 if makeup:
                     eligible = runner.makeup_targets(task_id, credential_id)
+                    # 确认框只是用户看到的快照。服务端重新判断归属和资格，不扩大补签范围。
+                    if confirmed_roles is not None and (confirmed_day != datetime.now(BEIJING).date()
+                            or sorted(confirmed_roles) != sorted(eligible)):
+                        raise MakeupChanged
                     if not eligible:
                         return ExecutionReport(task_id, "skipped", "没有待补签角色")
                     makeup_ids = set(eligible)

@@ -127,6 +127,8 @@ class SQLitePlatformStore:
                 columns = {row["name"] for row in connection.execute(f"PRAGMA table_info({table})")}
                 if "owner_id" not in columns:
                     connection.execute(f"ALTER TABLE {table} ADD COLUMN owner_id TEXT NOT NULL DEFAULT ''")
+            if "display_order" not in {row["name"] for row in connection.execute("PRAGMA table_info(credentials)")}:
+                connection.execute("ALTER TABLE credentials ADD COLUMN display_order INTEGER")
             connection.execute("CREATE INDEX IF NOT EXISTS credentials_owner ON credentials(owner_id, module_id)")
             connection.execute("CREATE INDEX IF NOT EXISTS runs_owner ON runs(owner_id, started_at)")
             if "credential_id" not in {row["name"] for row in connection.execute("PRAGMA table_info(runs)")}:
@@ -283,7 +285,7 @@ class SQLitePlatformStore:
             )
 
     def list_credentials(self, module_id: str | None = None, *, include_paused: bool = False,
-                         created_before: str | None = None) -> list[dict[str, Any]]:
+                         created_before: str | None = None, for_display: bool = False) -> list[dict[str, Any]]:
         query = "SELECT id, module_id, name, credential_type, status FROM credentials WHERE (? IS NULL OR owner_id = ?)"
         params: tuple[Any, ...] = (self.owner_id, self.owner_id)
         if not include_paused:
@@ -294,7 +296,9 @@ class SQLitePlatformStore:
         if created_before:
             query += " AND created_at < ?"
             params += (created_before,)
-        query += " ORDER BY created_at, id"
+        # 界面排序不改变任务调度或实际执行顺序。
+        query += (" ORDER BY display_order IS NULL, display_order, created_at, id"
+                  if for_display else " ORDER BY created_at, id")
         with self._connection() as connection:
             rows = connection.execute(query, params).fetchall()
         return [
@@ -308,6 +312,19 @@ class SQLitePlatformStore:
             for row in rows
         ]
 
+    def reorder_credentials(self, module_id: str, expected: list[str], order: list[str]) -> None:
+        """只允许重新排列当前用户在本模块的完整绑定集合（含已暂停账号）。"""
+        with self._connection() as db:
+            db.execute("BEGIN IMMEDIATE")
+            owner = self.owner_id or ""
+            current = [row[0] for row in db.execute(
+                "SELECT id FROM credentials WHERE owner_id=? AND module_id=? "
+                "ORDER BY display_order IS NULL,display_order,created_at,id", (owner, module_id))]
+            if not current or current != expected or sorted(order) != sorted(current):
+                raise ValueError("账号列表已变化，请刷新后再排序")
+            db.executemany("UPDATE credentials SET display_order=? WHERE id=? AND owner_id=? AND module_id=?",
+                           [(i, cid, owner, module_id) for i, cid in enumerate(order)])
+
     def remove_credential(self, credential_id: str) -> bool:
         with self._connection() as connection:
             return connection.execute(
@@ -315,8 +332,17 @@ class SQLitePlatformStore:
                 (credential_id, self.owner_id, self.owner_id),
             ).rowcount == 1
 
-    def update_binding(self, credential_id: str, name: str, enabled: bool) -> bool:
+    def update_binding(self, credential_id: str, name: str, enabled: bool, *,
+                       expected_name: str | None = None, expected_enabled: bool | None = None) -> bool:
         with self._connection() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            current = connection.execute("SELECT name,status FROM credentials WHERE id=? AND owner_id=?",
+                                         (credential_id, self.owner_id or "")).fetchone()
+            if not current:
+                return False
+            if ((expected_name is not None and expected_name != current["name"]) or
+                    (expected_enabled is not None and expected_enabled != (current["status"] == "active"))):
+                raise CredentialChanged("账号已被修改，请刷新后重试")
             if self.enforce_limits and enabled and connection.execute(
                     "SELECT 1 FROM credentials WHERE id=? AND owner_id=? AND status='paused'",
                     (credential_id, self.owner_id)).fetchone():

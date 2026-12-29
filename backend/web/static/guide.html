@@ -2,133 +2,216 @@
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>使用指南 · 个人签到台</title>
-  <link rel="stylesheet" href="/assets/styles.css?v=11">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#10644f">
+  <title>使用手册 · 个人签到台</title>
+  <link rel="icon" href="/assets/mark.svg" type="image/svg+xml">
+  <script src="/assets/appearance.js?v=13"></script>
+  <link rel="stylesheet" href="/assets/styles.css?v=13">
+  <link rel="stylesheet" href="/assets/dashboard.css?v=13">
+  <link rel="stylesheet" href="/assets/surfaces.css?v=13">
+  <link rel="stylesheet" href="/assets/guide.css?v=13">
+  <script src="/assets/guide.js?v=13" defer></script>
 </head>
-<body>
+<body class="guide-page">
   <header class="masthead">
     <div class="frame masthead-inner">
-      <a class="brand" href="/">个人签到台</a>
-      <a href="/">返回签到台</a>
+      <a class="brand" href="/"><img src="/assets/mark.svg" width="36" height="36" alt="">个人签到台</a>
+      <a class="guide-home" href="/">返回签到台</a>
     </div>
   </header>
   <main class="frame guide">
-    <h1>使用指南</h1>
-    <p class="muted">首次使用先完成前三步。电脑选中左边一行，在右边操作；手机点整行进入详情，点「返回」回到原位置。配图使用示例账号，可点开放大。</p>
-    <nav class="guide-contents" aria-label="指南目录">
-      <a href="#register">注册和登录</a>
-      <a href="#bind">绑定米游社</a>
-      <a href="#checkin">签到与结果</a>
-      <a href="#notifications">微信通知</a>
-      <a href="#schedule">定时设置</a>
-      <a href="#help">常见问题</a>
-    </nav>
-
-    <section id="register" class="guide-step">
-      <div>
-        <h2>注册和登录</h2>
-        <ol>
-          <li>在登录页点击「立即注册」，填写 3～16 个字符的用户名和 12～64 个字符的密码。</li>
-          <li>输入图形验证码并提交。验证码两分钟内有效，可点「换一张」。若名额已满请联系管理员。</li>
-          <li>需要核对密码时点「显示」，切换输入框会自动隐藏。注册成功后自动登录，再绑定米游社账号。</li>
-        </ol>
-      </div>
-      <figure>
-        <a href="/assets/guide/register.png?v=11" target="_blank" rel="noopener noreferrer" aria-label="放大查看注册页 · 验证码以当前页面为准（新窗口）">
-          <img src="/assets/guide/register.png?v=11" width="440" height="609" alt="注册页 · 验证码以当前页面为准">
-        </a>
-        <figcaption>注册页 · 验证码以当前页面为准</figcaption>
-      </figure>
-    </section>
-
-    <section id="bind" class="guide-step">
-      <div>
-        <h2>绑定米游社账号</h2>
-        <ol>
-          <li>打开「账号」，点「绑定米游社账号」。可以为每个账号填一个备注。</li>
-          <li>选择「扫码登录」，点「生成二维码」，用米游社 App 扫码确认。同一台手机可截图后从相册识别。也可选择短信验证码、账号密码或粘贴 Cookie。遇到图形验证，请本人完成。</li>
-          <li>用短信登录时，整段输入或粘贴 6 位验证码。倒计时结束后可以重发。绑定多个账号时，重复前两步即可。</li>
-          <li>点账号名称，再点「游戏角色」查看区服和 UID。新增角色后点「更新游戏角色」。请勿分享登录二维码、验证码或 Cookie。</li>
-        </ol>
-      </div>
-      <figure>
-        <a href="/assets/guide/bind.png?v=11" target="_blank" rel="noopener noreferrer" aria-label="放大查看绑定账号 · 选择一种方式登录（新窗口）">
-          <img src="/assets/guide/bind.png?v=11" width="560" height="430" alt="绑定账号 · 选择一种方式登录">
-        </a>
-        <figcaption>绑定账号 · 选择一种方式登录</figcaption>
-      </figure>
-    </section>
-
-    <section id="checkin" class="guide-step">
-      <div>
-        <h2>签到与结果</h2>
-        <ul>
-          <li>选择一个账号，点「运行此账号」可执行该账号的整个任务。「全部签到」会处理当前任务下所有启用的账号。</li>
-          <li>「今日」会自动刷新。选中任务可查看定时状态和异常原因。手动签到和定时执行分开统计。只想补签时，在任务详情核对角色和数量，再点「补签」并确认。</li>
-          <li>「运行记录」（手机上为「记录」）保留今天和前六天。可按账号、任务筛选。勾选「仅看失败」，点一行核对角色。点「查看今日任务」可回到对应任务，不能补签往日记录。</li>
-          <li>登录失效时，选择原账号，点「更新登录」。无需解绑重建。</li>
-        </ul>
-        <p>平台开启定时服务且你的任务和账号均已启用时，云端会按计划运行，关掉网页也可以。</p>
-      </div>
-      <figure>
-        <a href="/assets/guide/checkin.png?v=11" target="_blank" rel="noopener noreferrer" aria-label="放大查看账号详情 · 执行任务或刷新角色（新窗口）">
-          <img src="/assets/guide/checkin.png?v=11" width="565" height="334" alt="账号详情 · 执行任务或刷新角色">
-        </a>
-        <figcaption>账号详情 · 执行任务或刷新角色</figcaption>
-      </figure>
-    </section>
-
-    <section id="notifications" class="guide-step">
-      <div>
-        <h2>绑定微信通知</h2>
-        <ol>
-          <li>点顶部「更多 → 通知设置」，通过「打开 PushPlus 个人中心」获取你自己的推送码。</li>
-          <li>粘贴推送码，选择「仅失败时」（默认）、「每次执行后」或「关闭通知」，再保存。已绑定时点「更换推送码」可更新，关闭通知会保留绑定。</li>
-          <li>点「发送测试」，再去微信确认收到消息。定时通知在「运行记录 → 通知记录」查询；已提交表示推送服务接收了请求。通知用于定时任务，手动签到请直接查看页面结果。</li>
-        </ol>
-      </div>
-      <figure>
-        <a href="/assets/guide/notifications.png?v=11" target="_blank" rel="noopener noreferrer" aria-label="放大查看微信通知 · 选择发送条件（新窗口）">
-          <img src="/assets/guide/notifications.png?v=11" width="560" height="593" alt="微信通知 · 选择发送条件">
-        </a>
-        <figcaption>微信通知 · 选择发送条件</figcaption>
-      </figure>
-    </section>
-
-    <section id="schedule" class="guide-step">
-      <div>
-        <h2>定时设置</h2>
-        <p>管理员在「管理台 → 模块管理」（手机为「管理 → 模块」）选择任务，分别选择小时、分钟，核对北京时间和下次计划，再点「保存时间」。想放弃本次修改可点「撤销修改」。</p>
-        <p>平台时间对所有启用该任务的用户生效。已有当日定时记录的用户当天不会重复执行。只调整自己的任务，请到「今日」选择任务后暂停或启用。只暂停一个账号，可在该账号的「账号设置」中取消「启用账号」。</p>
-      </div>
-      <figure>
-        <a href="/assets/guide/schedule.png?v=11" target="_blank" rel="noopener noreferrer" aria-label="放大查看模块管理 · 按北京时间选择时、分（新窗口）">
-          <img src="/assets/guide/schedule.png?v=11" width="519" height="489" alt="模块管理 · 按北京时间选择时、分">
-        </a>
-        <figcaption>模块管理 · 按北京时间选择时、分</figcaption>
-      </figure>
-    </section>
-    <section id="help" class="guide-step">
-      <div>
-        <h2>常见问题</h2>
-        <h3>怎么修改签到台用户名或密码？</h3>
-        <p>打开「更多 → 账号与安全」，选择「修改用户名」或「修改密码」，按提示填写并验证当前密码。保存后所有设备都需重新登录，已绑定的账号和定时任务不变。</p>
-        <h3>忘记平台密码怎么办？</h3>
-        <p>联系管理员获取密码重置链接。链接仅供本人使用，24 小时内有效，请勿转发。</p>
-        <h3>已注册，为什么还不能绑定？</h3>
-        <p>平台和各模块分别限制人数。一个用户在同一模块绑定多个账号，只占一个用户名额，每个账号分别占用绑定名额。请先确认模块是否开放、有无剩余名额。</p>
-        <h3>提示操作频繁怎么办？</h3>
-        <p>按页面提示等待。默认单账号手动执行需间隔 30 秒，批量执行和更新游戏角色各需间隔 3 分钟，管理员可调整。</p>
-      </div>
-      <figure>
-        <a href="/assets/guide/help.png?v=11" target="_blank" rel="noopener noreferrer" aria-label="放大查看账号与安全 · 修改密码或用户名（新窗口）">
-          <img src="/assets/guide/help.png?v=11" width="560" height="678" alt="账号与安全 · 修改密码或用户名">
-        </a>
-        <figcaption>账号与安全 · 修改密码或用户名</figcaption>
-      </figure>
-    </section>
-    <p><a href="/">返回签到台</a></p>
+    <aside>
+      <h1>使用手册</h1>
+      <nav id="chapters" aria-label="手册目录">
+        <a href="#register">注册与登录</a>
+        <a href="#bind">绑定账号</a>
+        <a href="#checkin">签到与补签</a>
+        <a href="#notifications">微信通知</a>
+        <a href="#schedule">定时设置</a>
+        <a href="#manage">管理员操作</a>
+        <a href="#help">常见问题</a>
+      </nav>
+      <select id="chapter-select" aria-label="选择章节" hidden></select>
+    </aside>
+    <article class="panel guide-reader">
+      <section id="register" class="guide-step" aria-labelledby="register-title">
+        <div>
+          <h2 id="register-title" tabindex="-1">注册与登录</h2>
+          <p>签到台账号用于登录本站。进入后再绑定米游社或其他已开放的站点账号。</p>
+          <ol>
+            <li>在登录页点「立即注册」。用户名用 3～16 个字符，密码用 12～64 个字符。</li>
+            <li>填写图中 5 位验证码，不区分大小写。两分钟内有效，看不清可以点「换一张」。</li>
+            <li>点「注册并登录」。之后在其他设备使用同一用户名和密码登录。</li>
+          </ol>
+          <p class="tip">已有账号？直接点「登录」。忘记密码时请联系管理员获取重置链接。</p>
+        </div>
+        <figure>
+          <a href="/assets/guide/register.png?v=13" aria-label="放大查看注册页 · 验证码以当前页面为准">
+            <img src="/assets/guide/register.png?v=13" width="440" height="623" alt="注册页 · 验证码以当前页面为准">
+          </a>
+          <figcaption>注册页 · 验证码以当前页面为准 · 点击放大</figcaption>
+        </figure>
+      </section>
+      <section id="bind" class="guide-step" aria-labelledby="bind-title">
+        <div>
+          <h2 id="bind-title" tabindex="-1">绑定米游社账号</h2>
+          <ol>
+            <li>打开「账号」，选择米游社，点「绑定米游社」。备注选填，多个账号可以分别命名。</li>
+            <li>选择「扫码登录」，生成二维码后用米游社 App 扫码确认。在同一台手机上可截图后从相册识别。</li>
+            <li>也可以选择短信验证码、账号密码或粘贴完整 Cookie。短信验证码为 6 位。遇到图形验证请本人完成。</li>
+            <li>绑定成功后，展开「账号操作与详情」核对角色、区服和 UID。新增角色时点「更新游戏角色」。</li>
+          </ol>
+          <p class="tip">重复以上步骤即可添加其他账号。「排序」只改变显示顺序。请勿分享二维码、验证码或 Cookie。</p>
+        </div>
+        <figure>
+          <a href="/assets/guide/bind.png?v=13" aria-label="放大查看绑定账号 · 任选一种登录方式">
+            <img loading="lazy" src="/assets/guide/bind.png?v=13" width="560" height="524" alt="绑定账号 · 任选一种登录方式">
+          </a>
+          <figcaption>绑定账号 · 任选一种登录方式 · 点击放大</figcaption>
+        </figure>
+      </section>
+      <section id="checkin" class="guide-step" aria-labelledby="checkin-title">
+        <div>
+          <h2 id="checkin-title" tabindex="-1">签到与补签</h2>
+          <p>「今日」有周历、按账号和时间线三种视图。手机点视图下方的任务名称切换任务。</p>
+          <ol>
+            <li>进度环显示所选任务的完成数。点游戏名称看区服。提示登录失效时，在原账号上点「更新登录」。</li>
+            <li>看到「补签」时，核对账号、游戏和区服再确认。只补今天符合条件的角色。已完成或结果未确认的角色会被排除。</li>
+            <li>周历汇总全部任务。感叹号表示有未完成记录。点日期进入「记录」，按账号、任务或「仅看失败」筛选，点一行查看明细。</li>
+          </ol>
+          <button class="primary" type="button" id="show-demo" hidden>观看补签演示</button>
+          <p class="tip">手动运行请打开「账号 → 账号操作与详情 → 运行此账号」。「全部签到」会处理当前任务的全部已启用账号。</p>
+        </div>
+        <figure>
+          <a href="/assets/guide/checkin.png?v=13" aria-label="放大查看今日签到 · 查看游戏进度和异常">
+            <img loading="lazy" src="/assets/guide/checkin.png?v=13" width="662" height="697" alt="今日签到 · 查看游戏进度和异常">
+          </a>
+          <figcaption>今日签到 · 查看游戏进度和异常 · 点击放大</figcaption>
+        </figure>
+      </section>
+      <section id="notifications" class="guide-step" aria-labelledby="notifications-title">
+        <div>
+          <h2 id="notifications-title" tabindex="-1">微信通知</h2>
+          <ol>
+            <li>电脑点右上角头像，手机点底部「我的」，进入「通知设置」。也可在「今日 → 自动签到」点「微信通知」。</li>
+            <li>打开 PushPlus 个人中心，按提示绑定微信。复制个人推送码，粘贴到签到台。已有绑定可点「更换推送码」。</li>
+            <li>选择「仅失败时」或「每次执行后」，再点「保存设置」。点「发送测试」，在微信里收到后点「我已收到」。</li>
+          </ol>
+          <p class="tip">「记录 → 通知记录」可查定时消息。「已提交」表示推送服务已接收请求。手动签到结果直接看页面。</p>
+        </div>
+        <figure>
+          <a href="/assets/guide/notifications.png?v=13" aria-label="放大查看微信通知 · 填写推送码和选择发送条件">
+            <img loading="lazy" src="/assets/guide/notifications.png?v=13" width="560" height="598" alt="微信通知 · 填写推送码和选择发送条件">
+          </a>
+          <figcaption>微信通知 · 填写推送码和选择发送条件 · 点击放大</figcaption>
+        </figure>
+      </section>
+      <section id="schedule" class="guide-step" aria-labelledby="schedule-title">
+        <div>
+          <h2 id="schedule-title" tabindex="-1">定时设置</h2>
+          <p>平台按北京时间运行。定时服务、任务和账号都启用后，关闭网页和电脑也能执行。</p>
+          <h3>调整自己的任务</h3>
+          <p>进入「今日 → 自动签到」，点任务名查看下次计划，选择「暂停我的任务」或「启用我的任务」。只想暂停一个账号，打开该账号的「账号设置」取消「启用账号」。</p>
+          <h3>管理员修改执行时间</h3>
+          <p>在「管理台 → 模块管理」（手机为「模块」）点任务旁的「定时设置」。选择小时和分钟，核对下次计划，再点「保存时间」。保存后可在底部提示消失前撤销。</p>
+          <p class="tip">时间对启用该任务的用户生效。当天已有定时记录的用户不会重复执行。</p>
+        </div>
+        <figure>
+          <a href="/assets/guide/schedule.png?v=13" aria-label="放大查看管理员设置 · 按北京时间选择时、分">
+            <img loading="lazy" src="/assets/guide/schedule.png?v=13" width="560" height="500" alt="管理员设置 · 按北京时间选择时、分">
+          </a>
+          <figcaption>管理员设置 · 按北京时间选择时、分 · 点击放大</figcaption>
+        </figure>
+      </section>
+      <section id="manage" class="guide-step" aria-labelledby="manage-title">
+        <div>
+          <h2 id="manage-title" tabindex="-1">管理员操作</h2>
+          <p>只有管理员可以进入管理台。手机在页面顶部进入，点「返回」回到个人签到台。</p>
+          <ul>
+            <li><strong>工作台</strong>　先处理漏跑和通知失败。登录过期由账号本人更新，自动重试中的通知无需重复签到。</li>
+            <li><strong>用户管理</strong>　按用户名、备注或角色查找，展开绑定查看记录。「访问、密码与删除」中可以暂停访问或生成重置链接。</li>
+            <li><strong>模块管理</strong>　设置时间、开放范围与名额。同一用户在一个模块绑定三个账号，占一个用户名额和三个账号名额。</li>
+            <li><strong>平台设置与运行维护</strong>　管理注册、操作间隔和负载，查看通知、管理员操作与数据容量。</li>
+          </ul>
+          <p class="tip">暂停访问可恢复。删除普通用户会清除当前数据库中的个人记录和绑定，无法撤销，不会删除第三方账号。</p>
+        </div>
+        <figure>
+          <a href="/assets/guide/manage.png?v=13" aria-label="放大查看管理台 · 区分待办和用户侧异常">
+            <img loading="lazy" src="/assets/guide/manage.png?v=13" width="890" height="722" alt="管理台 · 区分待办和用户侧异常">
+          </a>
+          <figcaption>管理台 · 区分待办和用户侧异常 · 点击放大</figcaption>
+        </figure>
+      </section>
+      <section id="help" class="guide-step" aria-labelledby="help-title">
+        <div>
+          <h2 id="help-title" tabindex="-1">常见问题</h2>
+          <details open><summary>怎么修改签到台用户名或密码？</summary>
+          <p>电脑点右上角头像，手机点「我的」。在「账号与安全」选择「修改用户名」或「修改密码」，验证当前密码。保存后所有设备需重新登录，绑定和任务不变。</p></details>
+          <details><summary>忘记密码怎么办？</summary>
+          <p>联系管理员获取一次性重置链接，24 小时内使用。只有你能设置新密码。请勿把链接或密码发给别人。</p></details>
+          <details><summary>注册后为什么无法绑定？</summary>
+          <p>平台和每个模块分别设置人数与账号名额。请确认管理员已开放该模块，并且还有剩余名额。</p></details>
+          <details><summary>如何隐藏昵称、用户名和 UID？</summary>
+          <p>点顶部眼睛图标或打开「我的 → 隐私模式」。截图前核对显示内容。需要更新登录或核对身份时，先关闭隐私模式。在共用设备上用完请退出登录。</p></details>
+          <details><summary>为什么已经补签，还能看到失败记录？</summary>
+          <p>「记录」保留当天和前六天每次执行的原始结果。补签会新增一条记录，之前的失败仍保留。最新完成情况请看「今日」。</p></details>
+          <details><summary>提示操作频繁怎么办？</summary>
+          <p>按页面提示等待。默认单账号执行间隔 30 秒，批量执行和更新角色各间隔 3 分钟，管理员可以调整。</p></details>
+        </div>
+        <figure>
+          <a href="/assets/guide/help.png?v=13" aria-label="放大查看账号与安全 · 修改密码或用户名">
+            <img loading="lazy" src="/assets/guide/help.png?v=13" width="560" height="638" alt="账号与安全 · 修改密码或用户名">
+          </a>
+          <figcaption>账号与安全 · 修改密码或用户名 · 点击放大</figcaption>
+        </figure>
+      </section>
+      <nav class="reading-nav" hidden aria-label="章节翻页">
+        <a id="previous-chapter"></a>
+        <a id="next-chapter"></a>
+      </nav>
+    </article>
   </main>
+  <dialog id="zoom" aria-labelledby="image-title">
+    <div class="dialog-heading">
+      <h2 id="image-title">查看配图</h2>
+      <button type="button" class="quiet" id="zoom-toggle" aria-pressed="false">原图</button>
+      <form method="dialog"><button class="primary">关闭预览</button></form>
+    </div>
+    <div class="dialog-body"><img id="zoom-image" alt=""></div>
+  </dialog>
+  <dialog id="walkthrough" aria-labelledby="demo-title">
+    <div class="dialog-heading">
+      <h2 id="demo-title">补签演示</h2>
+      <form method="dialog"><button class="quiet">关闭</button></form>
+    </div>
+    <div class="dialog-body">
+      <p class="muted">仅演示页面操作，不会执行真实签到。</p>
+      <div class="demo-stage">
+        <div class="demo-screen">
+          <span class="demo-ring" aria-hidden="true">7/8</span>
+          <div><strong>还差 1 个角色</strong><p>晴川 · 原神 · 世界树</p><p>请求超时</p></div>
+          <span class="demo-action">补签 1 个角色</span>
+        </div>
+        <div class="demo-screen" hidden>
+          <div><strong>补签 1 个角色</strong><p>晴川 · 原神 · 世界树</p></div>
+          <span class="demo-action">确认补签</span>
+        </div>
+        <div class="demo-screen" hidden>
+          <span class="demo-ring done" aria-hidden="true">✓</span>
+          <div><strong>本任务今日已完成</strong><p>3 个账号 · 8 个角色已签到</p></div>
+        </div>
+      </div>
+      <div class="demo-caption" aria-live="polite">
+        <h3 id="demo-step"></h3>
+        <p id="demo-tip"></p>
+      </div>
+      <div class="demo-controls">
+        <button id="prev-step" type="button">上一步</button>
+        <button id="play" type="button" class="subtle-button">播放</button>
+        <button id="next-step" type="button">下一步</button>
+      </div>
+    </div>
+  </dialog>
 </body>
 </html>

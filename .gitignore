@@ -5,6 +5,7 @@ __pycache__/
 .env.*
 logs/
 .pytest_cache/
+/.oil-ui/
 /data/
 *.db
 *.db-*

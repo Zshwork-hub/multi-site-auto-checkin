@@ -7,7 +7,7 @@ import logging
 import os
 import sqlite3
 from contextlib import asynccontextmanager, suppress
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from html import escape
 from pathlib import Path
 from threading import Lock
@@ -24,8 +24,8 @@ from backend.core.executor import TaskExecutor
 from backend.core.plugin import CredentialRejected, PartialDiscovery
 from backend.core.storage import CredentialChanged, SQLitePlatformStore
 from backend.core.users import AuthenticationBusy, UserStore
-from backend.core.daily import DailyTasks, TaskBusy
-from backend.core import protection as guard
+from backend.core.daily import DailyTasks, MakeupChanged, TaskBusy
+from backend.core import activity, protection as guard
 from backend.core.settings import BEIJING, PlatformSettings
 from backend.modules.registry import build_registry
 from backend.modules.mihoyo.qr_login import MiHoYoQRLoginService, QRLoginError
@@ -75,6 +75,19 @@ class MiHoYoLoginCompletion(BaseModel):
 class BindingSettings(BaseModel):
     name: str = Field(min_length=1, max_length=80)
     enabled: bool
+    expected_name: str | None = None
+    expected_enabled: bool | None = None
+
+
+class MakeupSelection(BaseModel, extra="forbid"):
+    day: date
+    roles: list[str] = Field(min_length=1, max_length=1000)
+
+
+class BindingOrder(BaseModel, extra="forbid"):
+    module_id: str = Field(min_length=1, max_length=80)
+    expected: list[str] = Field(min_length=1, max_length=500)
+    order: list[str] = Field(min_length=1, max_length=500)
 
 
 def create_app(
@@ -360,14 +373,28 @@ def create_app(
 
     @app.get("/api/credentials")
     def list_credentials(current=storage_dependency) -> list[dict[str, Any]]:
-        return current.list_credentials(include_paused=True)
+        return current.list_credentials(include_paused=True, for_display=True)
+
+    @app.put("/api/credentials/order")
+    def order_bindings(payload: BindingOrder, current=storage_dependency):
+        try:
+            current.reorder_credentials(payload.module_id, payload.expected, payload.order)
+        except ValueError as exc:
+            raise HTTPException(409, str(exc)) from None
+        return {"status": "ok"}
 
     @app.patch("/api/credentials/{credential_id}")
     def configure_binding(credential_id: str, payload: BindingSettings, current=storage_dependency):
         name = payload.name.strip()
         if not name:
             raise HTTPException(422, "请填写账号备注")
-        if not current.update_binding(credential_id, name, payload.enabled):
+        try:
+            changed = current.update_binding(credential_id, name, payload.enabled,
+                                             expected_name=payload.expected_name,
+                                             expected_enabled=payload.expected_enabled)
+        except CredentialChanged as exc:
+            raise HTTPException(409, str(exc)) from None
+        if not changed:
             raise HTTPException(404, "找不到该账号")
         return {"status": "ok"}
 
@@ -420,12 +447,17 @@ def create_app(
         return {"role_count": len(profiles)}
 
     @app.post("/api/tasks/{task_id:path}/run")
-    def run_task(task_id: str, credential_id: Optional[str] = None, makeup: bool = False, current=storage_dependency,
+    def run_task(task_id: str, credential_id: Optional[str] = None, makeup: bool = False,
+                 selection: MakeupSelection | None = None, current=storage_dependency,
                  user=viewer_dependency) -> dict[str, Any]:
+        if selection and not makeup:
+            raise HTTPException(400, "角色清单仅用于补签")
         runner = scoped_executor(current)
         try:
             if daily:
-                report = daily.run(user, task_id, credential_id, makeup=makeup)
+                report = daily.run(user, task_id, credential_id, makeup=makeup,
+                                   confirmed_roles=selection.roles if selection else None,
+                                   confirmed_day=selection.day if selection else None)
             else:
                 if makeup:
                     raise HTTPException(400, "补签只适用于平台账号")
@@ -435,6 +467,8 @@ def create_app(
                     report = runner.execute_task(task_id, credential_id=credential_id)
                 finally:
                     execution_lock.release()
+        except MakeupChanged:
+            raise HTTPException(409, "待补签角色已变化，请刷新后重新确认") from None
         except TaskBusy:
             raise HTTPException(409, "该任务正在运行，请稍后查看记录") from None
         except (KeyError, ValueError) as exc:
@@ -455,6 +489,25 @@ def create_app(
                 for item in report.items
             ],
         }
+
+    @app.get("/api/activity/week")
+    def activity_week(current=storage_dependency):
+        return activity.week(current)
+
+    @app.get("/api/activity/batches")
+    def activity_batches(day: date | None = None, credential_id: str | None = None,
+                         task_id: str | None = None, failed_only: bool = False,
+                         offset: int = Query(0, ge=0), limit: int = Query(20, ge=1, le=51),
+                         current=storage_dependency):
+        return activity.batches(current, day=day, credential_id=credential_id, task_id=task_id,
+                                failed_only=failed_only, offset=offset, limit=limit)
+
+    @app.get("/api/activity/batches/{run_id}")
+    def activity_detail(run_id: str, credential_id: str | None = None, current=storage_dependency):
+        try:
+            return activity.batch_detail(current, run_id, credential_id)
+        except KeyError:
+            raise HTTPException(404, "找不到该批次，记录可能已过期") from None
 
     @app.get("/api/runs")
     def list_runs(limit: int = 50, today: bool = False, offset: int = Query(0, ge=0),
